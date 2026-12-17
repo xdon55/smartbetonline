@@ -17,6 +17,7 @@ import { formatLiveClock, formatUgx } from "@/lib/betting-data";
 import { smartBetApi } from "@/lib/api-smartbet";
 import { useAuth } from "@/hooks/use-auth";
 import { useLiveGames } from "@/hooks/use-live-games";
+import { getSinglePaneMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/my-bets/$betId")({
   head: () => ({
@@ -38,17 +39,21 @@ export const Route = createFileRoute("/my-bets/$betId")({
 });
 
 const statusStyles: Record<string, string> = {
-  open: "bg-secondary text-secondary-foreground",
-  won: "bg-accent text-accent-foreground",
-  lost: "bg-muted text-muted-foreground",
+  open: "bg-surface-foreground/15 text-surface-foreground border border-surface-foreground/20",
+  won: "bg-green-700 text-white",
+  lost: "bg-[#800000] text-white",
 };
 
 function BetReceipt() {
   const { betId } = useParams({ from: "/my-bets/$betId" });
+  const { isKioskLayout } = useKiosk();
   const { isAuthenticated, loading: authLoading } = useAuth();
   const { bets } = useBetSlip();
   const { matches: liveMatches, endedMatches } = useLiveGames();
-  const [fetchedBet, setFetchedBet] = useState<PlacedBet | null>(null);
+  const [fetchedEntry, setFetchedEntry] = useState<{
+    lookupId: string;
+    bet: PlacedBet;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
 
   const findLiveMatch = useMemo(
@@ -56,34 +61,51 @@ function BetReceipt() {
     [liveMatches, endedMatches],
   );
 
-  const bet = bets.find((b) => b.id === betId || b.code === betId) || fetchedBet;
+  const normalizedBetId = betId.trim().toUpperCase();
+  const localBet = bets.find(
+    (b) =>
+      b.id.trim().toUpperCase() === normalizedBetId ||
+      b.code.trim().toUpperCase() === normalizedBetId,
+  );
+  const fetchedBet =
+    fetchedEntry && fetchedEntry.lookupId === normalizedBetId ? fetchedEntry.bet : null;
+  const bet = localBet || fetchedBet;
 
   useEffect(() => {
-    if (bet || authLoading || !isAuthenticated) return;
+    if (localBet || authLoading) {
+      setLoading(false);
+      return;
+    }
     let mounted = true;
     setLoading(true);
 
     async function loadReceipt() {
       try {
-        // 1. Check GET /api/Online/MyBets
-        try {
-          const rows = await smartBetApi.getMyBets();
-          if (Array.isArray(rows)) {
-            const mapped = rows
-              .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-              .map(mapApiBetToPlacedBet);
-            const match = mapped.find((b) => b.id === betId || b.code === betId);
-            if (match && mounted) {
-              setFetchedBet(match);
-              setLoading(false);
-              return;
+        // 1. Check GET /api/Online/MyBets when signed in
+        if (isAuthenticated) {
+          try {
+            const rows = await smartBetApi.getMyBets();
+            if (Array.isArray(rows)) {
+              const mapped = rows
+                .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+                .map(mapApiBetToPlacedBet);
+              const match = mapped.find(
+                (b) =>
+                  b.id.trim().toUpperCase() === normalizedBetId ||
+                  b.code.trim().toUpperCase() === normalizedBetId,
+              );
+              if (match && mounted) {
+                setFetchedEntry({ lookupId: normalizedBetId, bet: match });
+                setLoading(false);
+                return;
+              }
             }
+          } catch {
+            // Fall through to Receipt endpoints
           }
-        } catch {
-          // Fall through to Receipt endpoints
         }
 
-        // 2. Query SmartBet Online Receipt & Selections APIs
+        // 2. Query SmartBet Receipt & Selections APIs by serial number or booking code
         const remoteReceipt = (await smartBetApi.getReceiptById(betId)) as {
           ReceiptId?: string | number;
           BookingCode?: string;
@@ -110,22 +132,25 @@ function BetReceipt() {
 
         if (remoteReceipt && (remoteReceipt.ReceiptId || remoteReceipt.TotalStake) && mounted) {
           const rawStatus = String(remoteReceipt.Status || "open").toLowerCase();
-          setFetchedBet({
-            id: String(remoteReceipt.ReceiptId || betId),
-            code: String(remoteReceipt.BookingCode || remoteReceipt.ReceiptId || betId),
-            placedAt: remoteReceipt.Date
-              ? new Date(remoteReceipt.Date).toLocaleString([], {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })
-              : "",
-            stake: Number(remoteReceipt.TotalStake || 0),
-            totalOdds: Number(remoteReceipt.TotalOdds || 1),
-            potential: Number(remoteReceipt.PotentialPayout || 0),
-            status: rawStatus === "won" ? "won" : rawStatus === "lost" ? "lost" : "open",
-            selections: remoteSelections,
+          setFetchedEntry({
+            lookupId: normalizedBetId,
+            bet: {
+              id: String(remoteReceipt.ReceiptId || betId),
+              code: String(remoteReceipt.BookingCode || remoteReceipt.ReceiptId || betId),
+              placedAt: remoteReceipt.Date
+                ? new Date(remoteReceipt.Date).toLocaleString([], {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "",
+              stake: Number(remoteReceipt.TotalStake || 0),
+              totalOdds: Number(remoteReceipt.TotalOdds || 1),
+              potential: Number(remoteReceipt.PotentialPayout || 0),
+              status: rawStatus === "won" ? "won" : rawStatus === "lost" ? "lost" : "open",
+              selections: remoteSelections,
+            },
           });
         }
       } catch {
@@ -139,30 +164,37 @@ function BetReceipt() {
     return () => {
       mounted = false;
     };
-  }, [bet, betId, authLoading, isAuthenticated]);
+  }, [localBet, betId, normalizedBetId, authLoading, isAuthenticated]);
 
   return (
-    <main className="mx-auto max-w-3xl px-3 py-4">
+    <main className={getSinglePaneMainClass(isKioskLayout, "mx-auto max-w-3xl px-3 py-4")}>
       <Link
-        to="/my-bets"
+        to={isAuthenticated ? "/my-bets" : "/"}
         className="mb-3 inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
       >
-        <ArrowLeft className="h-4 w-4" /> Back to my bets
+        <ArrowLeft className="h-4 w-4" /> {isAuthenticated ? "Back to my bets" : "Back to home"}
       </Link>
 
       {loading ? (
         <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-          Loading bet receipt…
+          Searching ticket <span className="font-mono font-semibold">{betId}</span>…
         </p>
       ) : !bet ? (
-        <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-          This receipt is no longer available.
-        </p>
+        <div className="rounded-lg border border-border bg-card px-4 py-10 text-center">
+          <p className="text-sm font-semibold text-foreground">
+            No ticket found for serial number <span className="font-mono">{betId}</span>
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Check the serial number on your ticket or booking slip and try again.
+          </p>
+        </div>
       ) : (
         <article className="overflow-hidden rounded-lg border border-border bg-card">
-          <header className="flex items-center gap-2 border-b border-border px-3 py-2">
-            <span className="font-mono text-xs font-bold">{bet.code}</span>
-            <span className="text-xs text-muted-foreground">{bet.placedAt}</span>
+          <header className="brand-gradient flex items-center gap-2 border-b border-border px-3 py-2.5 text-surface-foreground">
+            <span className="font-mono text-xs font-bold tracking-wide">
+              {bet.id && bet.id !== bet.code ? `#${bet.id} · ${bet.code}` : bet.code}
+            </span>
+            <span className="text-xs text-surface-foreground/75">{bet.placedAt}</span>
             <span
               className={`ml-auto rounded px-2 py-0.5 text-[11px] font-bold uppercase ${
                 statusStyles[bet.status] || statusStyles["open"]

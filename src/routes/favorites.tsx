@@ -7,13 +7,14 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Lock, Radio, Star, Trash2, Trophy } from "lucide-react";
-import { BetSlip } from "@/components/bet-slip";
 import { MatchCard } from "@/components/match-card";
+import { BetSlip } from "@/components/bet-slip";
 import { useAuth } from "@/hooks/use-auth";
 import { flagFor, matches as fallbackMatches, type Match } from "@/lib/betting-data";
 import { normalizeLeagueKey, useFavorites } from "@/lib/favorites";
 import { useLiveGames } from "@/hooks/use-live-games";
 import { usePrematchGames } from "@/hooks/use-prematch-games";
+import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/favorites")({
   head: () => ({
@@ -34,6 +35,7 @@ export const Route = createFileRoute("/favorites")({
 });
 
 function FavoritesPage() {
+  const { isKioskLayout } = useKiosk();
   const { isAuthenticated, loading: authLoading } = useAuth();
   const {
     favoriteMatches,
@@ -133,8 +135,14 @@ function FavoritesPage() {
   };
 
   return (
-    <main className="relative mx-auto flex w-full max-w-[968px] gap-2 px-0 py-4 md:grid md:h-[calc(100vh-7.5rem)] md:grid-cols-[minmax(0,6fr)_minmax(0,4fr)] md:overflow-hidden md:px-3 md:py-5">
-      <div className="no-scrollbar min-w-0 flex-1 space-y-4 md:h-full md:overflow-y-auto md:pb-5 md:pt-0">
+    <main className={getSportsbookMainClass(isKioskLayout, "py-4")}>
+      <div
+        className={
+          isKioskLayout
+            ? "min-w-0 space-y-4 pb-4"
+            : "no-scrollbar min-w-0 flex-1 space-y-4 md:h-full md:overflow-y-auto md:pb-5 md:pt-0"
+        }
+      >
         {/* Page Header */}
         <section className="overflow-hidden bg-card md:rounded-md md:border md:border-border md:shadow-[var(--shadow-card)]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-3">
@@ -439,7 +447,6 @@ function FavoritesPage() {
           )}
         </section>
       </div>
-
       <BetSlip />
     </main>
   );

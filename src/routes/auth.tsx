@@ -141,7 +141,7 @@ function AuthPage() {
         localStorage.setItem(
           "smartbet_active_user",
           JSON.stringify({
-            UserId: `u-${Date.now().toString(36)}`,
+            UserId: `usr-${loginIdentifier.toLowerCase()}`,
             UserName: loginIdentifier,
             Email: emailToTry,
             Balance: 50000,
@@ -220,6 +220,7 @@ function AuthPage() {
 
       // 2. Call SmartBet Online Register API
       let requiresOtp = false;
+      let registeredUser: Record<string, unknown> | null = null;
       try {
         const res = await smartBetApi.register({
           email,
@@ -231,6 +232,7 @@ function AuthPage() {
           SurName: surName,
           PromoCode: promo,
         });
+        registeredUser = res as unknown as Record<string, unknown>;
 
         if (res.otpExpiry || res.message?.toLowerCase().includes("otp")) {
           requiresOtp = true;
@@ -239,15 +241,17 @@ function AuthPage() {
         console.warn("[Auth] Register API notice:", apiErr);
       }
 
-      // Store local user cache
+      // Store local user cache using the canonical user identifier
       localStorage.setItem(
         "smartbet_active_user",
         JSON.stringify({
-          UserId: `u-${Date.now().toString(36)}`,
-          UserName: userName,
+          UserId:
+            (registeredUser?.["UserId"] as string | undefined) ||
+            (userName ? `usr-${userName.toLowerCase()}` : `usr-${phone}`),
+          UserName: (registeredUser?.["UserName"] as string | undefined) || userName,
           Email: email,
-          PhoneNumber: phone,
-          Balance: 0,
+          PhoneNumber: (registeredUser?.["PhoneNumber"] as string | undefined) || phone,
+          Balance: (registeredUser?.["Balance"] as number | undefined) ?? 0,
         }),
       );
       window.dispatchEvent(new Event("smartbet:auth-changed"));

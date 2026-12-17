@@ -8,7 +8,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { useMemo, useState } from "react";
-import { Flame, Search, Sparkles, Users } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Ban, Flame, Search, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -19,6 +20,8 @@ import {
   type CasinoCategory,
   type SortId,
 } from "@/lib/casino-data";
+import { getSinglePaneMainClass, useKiosk } from "@/lib/kiosk-context";
+import { useResponsibleGaming } from "@/lib/responsible-gaming-context";
 
 function uniq(values: string[]) {
   return Array.from(new Set(values)).sort();
@@ -36,6 +39,9 @@ export function GameLobby({
   title: string;
   tagline: string;
 }) {
+  const { isKioskLayout } = useKiosk();
+  const { checkGamePlayAllowed } = useResponsibleGaming();
+  const playGuard = checkGamePlayAllowed();
   const games = useMemo(() => casinoGames.filter((g) => g.category === category), [category]);
   const [provider, setProvider] = useState("all");
   const [type, setType] = useState("all");
@@ -58,7 +64,9 @@ export function GameLobby({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[968px] px-3 py-3">
+    <main
+      className={getSinglePaneMainClass(isKioskLayout, "mx-auto w-full max-w-[968px] px-3 py-3")}
+    >
       <section className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-center gap-3 bg-secondary px-3 py-3 text-secondary-foreground">
           <div className="min-w-0">
@@ -70,6 +78,21 @@ export function GameLobby({
             {totalPlayers.toLocaleString()} playing
           </span>
         </div>
+
+        {!playGuard.allowed && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {playGuard.reason}
+            </span>
+            <Link to="/responsible-gaming" className="font-bold underline underline-offset-2">
+              Responsible gaming
+            </Link>
+          </div>
+        )}
 
         <div className="space-y-2 border-b border-border p-3">
           <div className="relative">
@@ -194,12 +217,17 @@ export function GameLobby({
                   )}
                   <button
                     type="button"
-                    onClick={() =>
-                      toast.info(`${game.name} launches here once the game provider is connected.`)
-                    }
-                    className="mt-1 w-full rounded-md bg-odds-active px-2 py-1.5 text-xs font-bold uppercase text-odds-active-foreground"
+                    disabled={!playGuard.allowed}
+                    onClick={() => {
+                      if (!playGuard.allowed) {
+                        toast.error(playGuard.reason || "Play is restricted by your limits.");
+                        return;
+                      }
+                      toast.info(`${game.name} launches here once the game provider is connected.`);
+                    }}
+                    className="mt-1 w-full rounded-md bg-odds-active px-2 py-1.5 text-xs font-bold uppercase text-odds-active-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    Play
+                    {playGuard.allowed ? "Play" : "Restricted"}
                   </button>
                 </div>
               </article>

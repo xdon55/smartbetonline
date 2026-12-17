@@ -974,11 +974,23 @@ export function formatLiveClock(live: NonNullable<Match["live"]>): string {
   ) {
     return "FT";
   }
-  if (live.period === 1 && live.minute > 45) {
-    return `45+${live.minute - 45}'`;
+  if (live.period === 1) {
+    if (live.minute > 45) {
+      const added = live.minute - 45;
+      if (added > 15) {
+        return "HT";
+      }
+      return `45+${added}'`;
+    }
   }
-  if ((live.period === undefined || live.period === 3) && live.minute > 90) {
-    return `90+${live.minute - 90}'`;
+  if (live.period === undefined || live.period === 3) {
+    if (live.minute > 90) {
+      const added = live.minute - 90;
+      if (added > 30) {
+        return "90+'";
+      }
+      return `90+${added}'`;
+    }
   }
   return `${live.minute}'`;
 }

@@ -10,6 +10,8 @@ import { useBetSlip } from "@/lib/betslip";
 import { formatUgx } from "@/lib/betting-data";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 
 export const Route = createFileRoute("/my-bets/")({
   head: () => ({
@@ -32,8 +34,8 @@ export const Route = createFileRoute("/my-bets/")({
 
 export const statusStyles: Record<string, string> = {
   open: "bg-secondary text-secondary-foreground",
-  won: "bg-accent text-accent-foreground",
-  lost: "bg-muted text-muted-foreground",
+  won: "bg-green-700 text-white",
+  lost: "bg-[#800000] text-white",
 };
 
 const filters = [
@@ -41,11 +43,31 @@ const filters = [
   { id: "settled", label: "Settled" },
 ] as const;
 
+const HIDE_LOST_STORAGE_KEY = "smartbet_mybets_hide_lost";
+
 function MyBets() {
   const { isAuthenticated, loading: authLoading } = useAuth();
   const { bets, betsLoading, refreshBets } = useBetSlip();
   const [filter, setFilter] = useState<"open" | "settled">("open");
+  const [hideLost, setHideLost] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    try {
+      setHideLost(localStorage.getItem(HIDE_LOST_STORAGE_KEY) === "true");
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleHideLostChange = (checked: boolean) => {
+    setHideLost(checked);
+    try {
+      localStorage.setItem(HIDE_LOST_STORAGE_KEY, String(checked));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const handleRefresh = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -64,24 +86,47 @@ function MyBets() {
   }, [authLoading, isAuthenticated, refreshBets]);
 
   const isBusy = authLoading || betsLoading || refreshing;
-  const visible = bets.filter((b) =>
-    filter === "open" ? b.status === "open" : b.status !== "open",
-  );
+  const settledTotal = bets.filter((b) => b.status !== "open").length;
+  const visible = bets.filter((b) => {
+    if (filter === "open") return b.status === "open";
+    if (b.status === "open") return false;
+    if (hideLost && b.status === "lost") return false;
+    return true;
+  });
 
   return (
     <main className="mx-auto max-w-3xl px-3 py-4">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <h1 className="font-display text-xl font-bold uppercase tracking-wide">My bets</h1>
         {isAuthenticated ? (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={isBusy}
-            aria-label="Refresh bets"
-            className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-          >
-            <RotateCw className={`h-4 w-4 ${isBusy ? "animate-spin" : ""}`} />
-          </button>
+          <div className="flex items-center gap-3">
+            {filter === "settled" && (
+              <div className="flex items-center gap-1.5">
+                <Label
+                  htmlFor="hide-lost-tickets"
+                  className="cursor-pointer whitespace-nowrap text-xs font-medium text-muted-foreground"
+                >
+                  Hide lost
+                </Label>
+                <Switch
+                  id="hide-lost-tickets"
+                  checked={hideLost}
+                  onCheckedChange={handleHideLostChange}
+                  aria-label="Hide lost tickets"
+                  className="h-4 w-7 data-[state=checked]:bg-accent [&>span]:h-3 [&>span]:w-3 [&>span]:data-[state=checked]:translate-x-3"
+                />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={isBusy}
+              aria-label="Refresh bets"
+              className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <RotateCw className={`h-4 w-4 ${isBusy ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -140,9 +185,15 @@ function MyBets() {
           ) : visible.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-card px-6 py-12 text-center">
               <Receipt className="h-8 w-8 text-muted-foreground" />
-              <p className="text-sm font-semibold">No {filter} bets</p>
+              <p className="text-sm font-semibold">
+                {filter === "settled" && hideLost && settledTotal > 0
+                  ? "No won bets"
+                  : `No ${filter} bets`}
+              </p>
               <p className="text-xs text-muted-foreground">
-                Bets you place will appear here from your account history.
+                {filter === "settled" && hideLost && settledTotal > 0
+                  ? 'Lost tickets are hidden. Turn off "Hide lost tickets" to view all settled bets.'
+                  : "Bets you place will appear here from your account history."}
               </p>
             </div>
           ) : (

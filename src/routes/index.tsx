@@ -29,6 +29,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useFavorites } from "@/lib/favorites";
 import { usePrematchGames } from "@/hooks/use-prematch-games";
 import { useLiveGames } from "@/hooks/use-live-games";
+import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -306,6 +307,7 @@ function MyFavoritesSection({
 }
 
 function HomePage() {
+  const { isKioskLayout } = useKiosk();
   const { matches: feedMatches } = usePrematchGames();
   const { matches: liveMatches } = useLiveGames();
   const combos = useCombos(feedMatches);
@@ -319,8 +321,14 @@ function HomePage() {
   const topGames = [...casinoGames].sort((a, b) => b.popularity - a.popularity).slice(0, 8);
 
   return (
-    <main className="relative mx-auto flex w-full max-w-[968px] gap-2 px-0 py-4 md:grid md:h-[calc(100vh-7.5rem)] md:grid-cols-[minmax(0,6fr)_minmax(0,4fr)] md:overflow-hidden md:px-3 md:py-5">
-      <div className="no-scrollbar min-w-0 flex-1 space-y-6 md:h-full md:overflow-y-auto md:pb-5 md:pt-0">
+    <main className={getSportsbookMainClass(isKioskLayout, "py-4")}>
+      <div
+        className={
+          isKioskLayout
+            ? "min-w-0 space-y-6 pb-4"
+            : "no-scrollbar min-w-0 flex-1 space-y-6 md:h-full md:overflow-y-auto md:pb-5 md:pt-0"
+        }
+      >
         <div className="space-y-3">
           <SectionHead title="Top leagues" icon={Trophy} to="/sports" />
           <div className="no-scrollbar flex gap-2 overflow-x-auto px-3 md:px-0">
@@ -613,7 +621,6 @@ function HomePage() {
           </div>
         </div>
       </div>
-
       <BetSlip />
     </main>
   );

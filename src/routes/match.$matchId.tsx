@@ -15,10 +15,11 @@ import {
   type Outcome,
 } from "@/lib/betting-data";
 import { useBetSlip } from "@/lib/betslip";
-import { useFavorites } from "@/lib/favorites";
 import { BetSlip } from "@/components/bet-slip";
+import { useFavorites } from "@/lib/favorites";
 import { usePrematchGames, getCachedMatchById } from "@/hooks/use-prematch-games";
 import { useLiveGames } from "@/hooks/use-live-games";
+import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 import {
   Accordion,
   AccordionContent,
@@ -116,6 +117,7 @@ function buildGoalLineGroups(markets: Market[]): GoalLineGroup[] {
 }
 
 function MatchDetail() {
+  const { isKioskLayout } = useKiosk();
   const { matchId } = Route.useParams();
   const navigate = useNavigate();
   const { toggle, has } = useBetSlip();
@@ -449,8 +451,14 @@ function MatchDetail() {
   );
 
   return (
-    <main className="relative mx-auto flex w-full max-w-[968px] gap-2 px-0 py-3 md:grid md:h-[calc(100vh-7.5rem)] md:grid-cols-[minmax(0,6fr)_minmax(0,4fr)] md:overflow-hidden md:px-3">
-      <div className="no-scrollbar min-w-0 flex-1 space-y-3 md:h-full md:overflow-y-auto md:py-3">
+    <main className={getSportsbookMainClass(isKioskLayout, "py-3")}>
+      <div
+        className={
+          isKioskLayout
+            ? "min-w-0 space-y-3 pb-4"
+            : "no-scrollbar min-w-0 flex-1 space-y-3 md:h-full md:overflow-y-auto md:py-3"
+        }
+      >
         <section className="brand-gradient px-3 py-4 text-surface-foreground md:rounded-lg">
           <div className="mb-3 flex items-center justify-between gap-2">
             <button
@@ -566,7 +574,6 @@ function MatchDetail() {
           </Accordion>
         )}
       </div>
-
       <BetSlip />
     </main>
   );

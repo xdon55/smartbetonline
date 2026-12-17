@@ -4,8 +4,8 @@
  * SmartBet feeds (https://api-games.smbet.net and wss://socket.smbet.net).
  * Desktop uses a 60/40 grid: scrollable match list left, stationary bet slip right.
  */
-import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Flame, Gift, Ticket, RotateCw, Star } from "lucide-react";
 import { flagFor, matches as fallbackMatches } from "@/lib/betting-data";
 import { MatchCard } from "@/components/match-card";
@@ -14,16 +14,31 @@ import {
   SportsFilters,
   defaultFilters,
   filterMatches,
+  loadPersistedLeagues,
+  savePersistedLeagues,
   type SportsFilterState,
 } from "@/components/sports-filters";
 import { usePrematchGames } from "@/hooks/use-prematch-games";
 import { useLiveGames } from "@/hooks/use-live-games";
 import { useFavorites } from "@/lib/favorites";
+import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/sports")({
-  validateSearch: (search: Record<string, unknown>): { league?: string } => ({
-    league: typeof search.league === "string" ? search.league : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): { league?: string; leagues?: string[] } => {
+    const league = typeof search.league === "string" ? search.league : undefined;
+    const leagues = Array.isArray(search.leagues)
+      ? search.leagues.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : typeof search.leagues === "string" && search.leagues.trim()
+        ? search.leagues
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+    return {
+      ...(league ? { league } : {}),
+      ...(leagues && leagues.length > 0 ? { leagues } : {}),
+    };
+  },
   head: () => ({
     meta: [
       { title: "Sports betting · Today's football odds in UGX | SMARTBET" },
@@ -55,19 +70,48 @@ const tabs = [
 ];
 
 function Index() {
-  const { league: searchLeague } = Route.useSearch();
+  const { isKioskLayout } = useKiosk();
+  const { league: searchLeague, leagues: searchLeagues } = Route.useSearch();
+  const navigate = useNavigate({ from: "/sports" });
   const [tab, setTab] = useState("upcoming");
-  const [filters, setFilters] = useState<SportsFilterState>(() => ({
-    ...defaultFilters,
-    league: searchLeague || "all",
-  }));
+  const [filters, setFilters] = useState<SportsFilterState>(() => {
+    const initialLeagues =
+      searchLeagues && searchLeagues.length > 0
+        ? searchLeagues
+        : searchLeague
+          ? [searchLeague]
+          : loadPersistedLeagues();
+    return {
+      ...defaultFilters,
+      leagues: initialLeagues,
+    };
+  });
 
   useEffect(() => {
-    setFilters((prev) => ({
-      ...prev,
-      league: searchLeague || "all",
-    }));
-  }, [searchLeague]);
+    if (searchLeagues && searchLeagues.length > 0) {
+      setFilters((prev) => ({ ...prev, leagues: searchLeagues }));
+      savePersistedLeagues(searchLeagues);
+    } else if (searchLeague) {
+      const next = [searchLeague];
+      setFilters((prev) => ({ ...prev, leagues: next }));
+      savePersistedLeagues(next);
+    }
+  }, [searchLeague, searchLeagues]);
+
+  const handleFiltersChange = useCallback(
+    (next: SportsFilterState) => {
+      setFilters(next);
+      savePersistedLeagues(next.leagues);
+
+      if (searchLeague || (searchLeagues && searchLeagues.length > 0) || next.leagues.length > 0) {
+        void navigate({
+          search: next.leagues.length > 0 ? { leagues: next.leagues } : {},
+          replace: true,
+        });
+      }
+    },
+    [navigate, searchLeague, searchLeagues],
+  );
 
   const { isLeagueFavorited, toggleFavoriteLeague } = useFavorites();
 
@@ -127,8 +171,14 @@ function Index() {
   };
 
   return (
-    <main className="relative mx-auto flex w-full max-w-[968px] gap-2 px-0 py-4 md:grid md:h-[calc(100vh-7.5rem)] md:grid-cols-[minmax(0,6fr)_minmax(0,4fr)] md:overflow-hidden md:px-3 md:py-5">
-      <div className="no-scrollbar min-w-0 flex-1 space-y-4 md:h-full md:overflow-y-auto md:pb-5 md:pt-0">
+    <main className={getSportsbookMainClass(isKioskLayout, "py-4")}>
+      <div
+        className={
+          isKioskLayout
+            ? "min-w-0 space-y-4 pb-4"
+            : "no-scrollbar min-w-0 flex-1 space-y-4 md:h-full md:overflow-y-auto md:pb-5 md:pt-0"
+        }
+      >
         <section className="no-scrollbar flex gap-3 overflow-x-auto px-3 md:px-0">
           {promos.map((p) => (
             <div
@@ -196,7 +246,7 @@ function Index() {
           <div className="p-3">
             <SportsFilters
               value={filters}
-              onChange={setFilters}
+              onChange={handleFiltersChange}
               showKickoff={tab !== "live"}
               matchesList={base}
             />

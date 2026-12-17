@@ -32,6 +32,7 @@ import { internalDeposit } from "@/modules/wallet/wallet.functions";
 import { ApiError, formatSmartBetPhone, smartBetApi } from "@/lib/api-smartbet";
 import { recordWalletTransaction } from "@/lib/supabase-sportsbook";
 import { usePaymentPoller } from "@/hooks/use-payment-poller";
+import { useResponsibleGaming } from "@/lib/responsible-gaming-context";
 
 export const Route = createFileRoute("/deposit")({
   head: () => ({
@@ -87,6 +88,15 @@ function DepositPage() {
   const router = useRouter();
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { balance, bonusBalance, phoneNumber, loading, refresh, syncBalance } = useWallet();
+  const {
+    isExcluded,
+    isTimeOut,
+    exclusionEndsLabel,
+    limits,
+    usage,
+    checkDepositAllowed,
+    recordLocalDeposit,
+  } = useResponsibleGaming();
 
   const [method, setMethod] = useState("mtn");
   const [phone, setPhone] = useState("0772000000");
@@ -132,6 +142,7 @@ function DepositPage() {
         // Non-fatal optional Supabase sync
       }
     }
+    recordLocalDeposit(creditedAmount);
     await refresh();
     toast.success(`Deposit confirmed! ${formatUgx(creditedAmount)} credited to your wallet.`);
   });
@@ -155,6 +166,14 @@ function DepositPage() {
       return;
     }
 
+    const rgCheck = checkDepositAllowed(25000);
+    if (!rgCheck.allowed) {
+      const msg = rgCheck.reason || "Deposits are restricted by your responsible gaming limits.";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
     setRedeemingVoucher(true);
     try {
       const res = await smartBetApi.redeemDeposit(cleanCode);
@@ -166,6 +185,7 @@ function DepositPage() {
             ? res.Balance
             : (balance ?? 0) + credited;
 
+      recordLocalDeposit(credited);
       syncBalance(updatedBal);
       await refresh();
 
@@ -215,6 +235,14 @@ function DepositPage() {
     }
     if (amount < 1000) {
       const msg = "Minimum deposit is UGX 1,000.";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const rgCheck = checkDepositAllowed(amount);
+    if (!rgCheck.allowed) {
+      const msg = rgCheck.reason || "Deposit exceeds your responsible gaming limit.";
       setErrorMessage(msg);
       toast.error(msg);
       return;
@@ -312,6 +340,77 @@ function DepositPage() {
           </Button>
         </section>
       ) : null}
+
+      {isExcluded && (
+        <section
+          role="alert"
+          className="mb-4 space-y-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs"
+        >
+          <p className="font-display text-sm font-bold text-foreground">
+            Deposits Blocked · {isTimeOut ? "Cool-Off Active" : "Self-Exclusion Active"}
+          </p>
+          <p className="leading-relaxed text-foreground/85">
+            {exclusionEndsLabel === "Permanent"
+              ? "Your account is permanently self-excluded."
+              : `Your restriction remains active until ${exclusionEndsLabel}.`}{" "}
+            New deposits are disabled while withdrawals remain open.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link to="/withdraw" className="font-bold text-foreground underline underline-offset-2">
+              Withdraw funds
+            </Link>
+            <Link
+              to="/responsible-gaming"
+              className="font-bold text-accent underline underline-offset-2"
+            >
+              Responsible gaming status
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {!isExcluded &&
+        (limits.dailyDepositLimit !== null ||
+          limits.weeklyDepositLimit !== null ||
+          limits.monthlyDepositLimit !== null) && (
+          <div className="mb-4 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-foreground">Personal Deposit Allowance</span>
+              <Link
+                to="/responsible-gaming"
+                className="text-[11px] font-semibold text-accent hover:underline"
+              >
+                Edit limits
+              </Link>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
+              {limits.dailyDepositLimit !== null && (
+                <span>
+                  Daily left:{" "}
+                  <strong className="text-foreground">
+                    {formatUgx(Math.max(0, limits.dailyDepositLimit - usage.dailyDeposited))}
+                  </strong>
+                </span>
+              )}
+              {limits.weeklyDepositLimit !== null && (
+                <span>
+                  Weekly left:{" "}
+                  <strong className="text-foreground">
+                    {formatUgx(Math.max(0, limits.weeklyDepositLimit - usage.weeklyDeposited))}
+                  </strong>
+                </span>
+              )}
+              {limits.monthlyDepositLimit !== null && (
+                <span>
+                  Monthly left:{" "}
+                  <strong className="text-foreground">
+                    {formatUgx(Math.max(0, limits.monthlyDepositLimit - usage.monthlyDeposited))}
+                  </strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
       {errorMessage ? (
         <div
@@ -548,7 +647,7 @@ function DepositPage() {
             </Button>
           </div>
         </section>
-      ) : isAuthenticated ? (
+      ) : isAuthenticated && !isExcluded ? (
         /* STATE 4: DEPOSIT INPUT FORM */
         <>
           <div className="space-y-2">

@@ -8,7 +8,15 @@
  * Updates all consumers synchronously on login, registration, and sign-out.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { getCurrentUserProfile, type UserProfile } from "@/modules/auth/auth.functions";
 import { clearSmartBetSession, smartBetApi } from "@/lib/api-smartbet";
@@ -92,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const authEpochRef = useRef(0);
 
   const loadSupabaseProfile = useCallback(async (userId: string): Promise<UserProfile | null> => {
     if (!isSupabaseConfigured) return null;
@@ -125,12 +134,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshAuth = useCallback(async () => {
+    const epoch = ++authEpochRef.current;
     let nextUser: AuthUser | null = null;
     let nextProfile: UserProfile | null = null;
 
     // 1. Authoritative check with SmartBet Online API (GET /api/Account/CheckLogin)
     try {
       const remote = await smartBetApi.checkLogin();
+      if (authEpochRef.current !== epoch) return;
       if (remote && typeof remote === "object") {
         const mapped = mapRemoteUser(remote as unknown as Record<string, unknown>);
         if (mapped) {
@@ -152,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const {
           data: { session },
         } = await supabase.auth.getSession();
+        if (authEpochRef.current !== epoch) return;
         if (session?.user) {
           const sUser = session.user;
           nextUser = {
@@ -160,6 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             username: sUser.user_metadata?.display_name || sUser.email?.split("@")[0],
           };
           nextProfile = await loadSupabaseProfile(sUser.id);
+          if (authEpochRef.current !== epoch) return;
         }
       } catch {
         // Supabase offline
@@ -178,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    if (authEpochRef.current !== epoch) return;
     setUser(nextUser);
     setProfile(nextProfile);
     setLoading(false);
@@ -210,6 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const p = await loadSupabaseProfile(sUser.id);
         if (p) setProfile(p);
       } else if (event === "SIGNED_OUT") {
+        authEpochRef.current += 1;
         clearClientAuthStorage();
         setUser(null);
         setProfile(null);
@@ -224,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshAuth, loadSupabaseProfile]);
 
   const signOut = useCallback(async () => {
+    authEpochRef.current += 1;
     setUser(null);
     setProfile(null);
 
@@ -242,6 +258,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     clearClientAuthStorage();
+    setUser(null);
+    setProfile(null);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("smartbet:auth-changed"));
+    }
   }, []);
 
   return (

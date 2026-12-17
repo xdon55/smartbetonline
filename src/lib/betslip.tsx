@@ -22,6 +22,7 @@ import { ApiError, smartBetApi, type TicketPayload, type OnlineSettings } from "
 import { formatUgx, type Match } from "./betting-data";
 import { useWalletContext } from "./wallet-context";
 import { useAuth } from "@/hooks/use-auth";
+import { useResponsibleGaming } from "./responsible-gaming-context";
 import { saveBookingCode, retrieveBookingCode } from "./supabase-sportsbook";
 
 /** One leg on the slip. `id` must be unique per match+market+outcome. */
@@ -184,6 +185,7 @@ const isSupabaseConfigured =
 export function BetSlipProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, loading: authLoading } = useAuth();
   const { balance, syncBalance, refresh: refreshWallet } = useWalletContext();
+  const { checkBetAllowed, recordLocalStake } = useResponsibleGaming();
   const [selections, setSelections] = useState<Selection[]>([]);
   const [stake, setStake] = useState(2000);
   const [open, setOpen] = useState(false);
@@ -368,6 +370,10 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
     if (!isAuthenticated) {
       throw new Error("Please sign in to place a bet.");
     }
+    const rgCheck = checkBetAllowed(stake);
+    if (!rgCheck.allowed) {
+      throw new Error(rgCheck.reason || "Betting is currently restricted by your limits.");
+    }
     if (!selections.length) throw new Error("Bet slip is empty");
     if (stake < settings.MinStake) {
       throw new Error(`Minimum stake allowed is ${formatUgx(settings.MinStake)}`);
@@ -422,6 +428,7 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
         selections: currentSelections,
       };
 
+      recordLocalStake(stake);
       setSelections([]);
       setOpen(false);
 
@@ -438,6 +445,8 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
     }
   }, [
     isAuthenticated,
+    checkBetAllowed,
+    recordLocalStake,
     selections,
     buildTicketPayload,
     totalOdds,

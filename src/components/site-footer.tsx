@@ -86,7 +86,16 @@ export function SiteFooter() {
           <ul className="space-y-1.5">
             {info.map((l) => (
               <li key={l} className="text-xs text-muted-foreground">
-                {l}
+                {l === "Responsible gaming" ? (
+                  <Link
+                    to="/responsible-gaming"
+                    className="transition-colors hover:text-foreground"
+                  >
+                    {l}
+                  </Link>
+                ) : (
+                  l
+                )}
               </li>
             ))}
           </ul>

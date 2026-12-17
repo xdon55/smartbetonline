@@ -8,7 +8,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { MatchCard } from "@/components/match-card";
 import { BetSlip } from "@/components/bet-slip";
 import { useLiveGames } from "@/hooks/use-live-games";
-import { RotateCw, Radio, Loader2, Check } from "lucide-react";
+import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
+import { RotateCw, Loader2, Check } from "lucide-react";
 
 export const Route = createFileRoute("/live")({
   head: () => ({
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/live")({
 });
 
 function LivePage() {
+  const { isKioskLayout } = useKiosk();
   const { matches: live, status, loading, refresh } = useLiveGames();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
@@ -49,8 +51,14 @@ function LivePage() {
   };
 
   return (
-    <main className="relative mx-auto flex w-full max-w-[968px] gap-2 px-0 py-3 md:grid md:h-[calc(100vh-7.5rem)] md:grid-cols-[minmax(0,6fr)_minmax(0,4fr)] md:overflow-hidden md:px-3">
-      <div className="no-scrollbar min-w-0 flex-1 md:h-full md:overflow-y-auto md:py-3">
+    <main className={getSportsbookMainClass(isKioskLayout, "py-3")}>
+      <div
+        className={
+          isKioskLayout
+            ? "min-w-0 pb-4"
+            : "no-scrollbar min-w-0 flex-1 md:h-full md:overflow-y-auto md:py-3"
+        }
+      >
         <section className="overflow-hidden md:rounded-lg md:border md:border-border">
           <header className="flex items-center justify-between bg-secondary px-3 py-2 font-display text-sm font-bold uppercase tracking-wide text-secondary-foreground">
             <div className="flex items-center gap-2">

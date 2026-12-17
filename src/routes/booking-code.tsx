@@ -13,8 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { useBetSlip } from "@/lib/betslip";
-import { formatUgx, matches } from "@/lib/betting-data";
-import { smartBetApi } from "@/lib/api-smartbet";
+import { formatUgx } from "@/lib/betting-data";
+import { getSinglePaneMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/booking-code")({
   head: () => ({
@@ -33,6 +33,7 @@ export const Route = createFileRoute("/booking-code")({
 });
 
 function BookingCodePage() {
+  const { isKioskLayout } = useKiosk();
   const { loadBookingCode, selections, totalOdds, stake } = useBetSlip();
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -61,7 +62,7 @@ function BookingCodePage() {
   };
 
   return (
-    <main className="mx-auto max-w-md px-3 py-6">
+    <main className={getSinglePaneMainClass(isKioskLayout, "mx-auto max-w-md px-3 py-6")}>
       <h1 className="mb-4 font-display text-2xl font-bold uppercase tracking-wide">Booking code</h1>
 
       <section className="space-y-3 rounded-lg border border-border bg-card p-4">

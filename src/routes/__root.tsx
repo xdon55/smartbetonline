@@ -12,6 +12,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useRouterState,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
@@ -23,11 +24,24 @@ import { BetSlipProvider } from "../lib/betslip";
 import { AuthProvider } from "../lib/auth-context";
 import { FavoritesProvider } from "../lib/favorites";
 import { WalletProvider } from "../lib/wallet-context";
+import { KioskProvider, useKiosk } from "../lib/kiosk-context";
 import { SiteHeader } from "../components/site-header";
 import { ProductStrip } from "../components/product-strip";
 import { BottomNav } from "../components/bottom-nav";
 import { SiteFooter } from "../components/site-footer";
+import { SidebarMenuContent } from "../components/main-menu";
+import { BetSlip } from "../components/bet-slip";
+import { SearchDialog } from "../components/search-dialog";
+import { AccountMenu } from "../components/account-menu";
+import { KioskAccessDialog } from "../components/kiosk-access-dialog";
+import { RealityCheckDialog } from "../components/reality-check-dialog";
 import { Toaster } from "../components/ui/sonner";
+import { ResponsibleGamingProvider } from "../lib/responsible-gaming-context";
+import { useAuth } from "../hooks/use-auth";
+import { useWallet } from "../hooks/use-wallet";
+import { formatUgx } from "../lib/betting-data";
+import { toast } from "sonner";
+import { LogOut, Wallet } from "lucide-react";
 
 function NotFoundComponent() {
   return (
@@ -156,6 +170,187 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
+function KioskWorkspaceShell() {
+  const { terminalId } = useKiosk();
+  const { isAuthenticated, user, signOut } = useAuth();
+  const { balance, loading: walletLoading } = useWallet();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const hideKioskBetSlip =
+    pathname === "/casino" ||
+    pathname.startsWith("/casino/") ||
+    pathname === "/slots" ||
+    pathname.startsWith("/slots/") ||
+    pathname === "/aviator" ||
+    pathname.startsWith("/aviator/") ||
+    pathname === "/crash" ||
+    pathname.startsWith("/crash/");
+  const showKioskBetSlip = !hideKioskBetSlip;
+  const displayBalance = walletLoading ? "—" : formatUgx(balance ?? 0);
+
+  const handlePlayerLogout = async () => {
+    await signOut();
+    toast.success("Signed out of player account");
+  };
+
+  return (
+    <div className="kiosk-shell flex h-screen w-screen flex-col overflow-hidden bg-background">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-surface-foreground/15 bg-[linear-gradient(105deg,#2b5885_0%,#1c3d61_50%,#0b1d33_100%)] px-4 text-surface-foreground">
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <Link
+            to="/"
+            className="font-display text-lg font-bold leading-none text-surface-foreground"
+          >
+            SMARTBET
+          </Link>
+          <span aria-hidden="true" className="hidden text-xs opacity-50 lg:inline">
+            ·
+          </span>
+          <span className="hidden select-none text-xs font-medium text-surface-foreground/80 lg:inline">
+            {terminalId} · Self-Service Kiosk
+          </span>
+        </div>
+
+        <nav className="flex items-center gap-4 text-xs font-semibold text-surface-foreground/80 lg:gap-5 xl:text-sm">
+          <Link
+            to="/"
+            activeOptions={{ exact: true }}
+            activeProps={{ className: "text-[#60a5fa] underline underline-offset-4" }}
+            className="shrink-0 whitespace-nowrap transition-colors hover:text-surface-foreground"
+          >
+            Home
+          </Link>
+          <Link
+            to="/sports"
+            activeProps={{ className: "text-[#60a5fa] underline underline-offset-4" }}
+            className="shrink-0 whitespace-nowrap transition-colors hover:text-surface-foreground"
+          >
+            Sports
+          </Link>
+          <Link
+            to="/live"
+            activeProps={{ className: "text-[#60a5fa] underline underline-offset-4" }}
+            className="shrink-0 whitespace-nowrap transition-colors hover:text-surface-foreground"
+          >
+            Live
+          </Link>
+          <Link
+            to="/booking-code"
+            activeProps={{ className: "text-[#60a5fa] underline underline-offset-4" }}
+            className="shrink-0 whitespace-nowrap transition-colors hover:text-surface-foreground"
+          >
+            Booking code
+          </Link>
+          {isAuthenticated && (
+            <Link
+              to="/my-bets"
+              activeProps={{ className: "text-[#60a5fa] underline underline-offset-4" }}
+              className="shrink-0 whitespace-nowrap transition-colors hover:text-surface-foreground"
+            >
+              My bets
+            </Link>
+          )}
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <SearchDialog />
+
+          {isAuthenticated ? (
+            <>
+              <Link
+                to="/deposit"
+                title={user?.email || user?.name || "Online Account"}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-foreground/10 px-2.5 py-1.5 text-xs font-semibold transition-colors hover:bg-surface-foreground/20"
+              >
+                <Wallet className="h-4 w-4 text-[#60a5fa]" />
+                <span className="tabular-nums">{displayBalance}</span>
+              </Link>
+              <AccountMenu compact />
+              <button
+                type="button"
+                onClick={() => void handlePlayerLogout()}
+                title="Sign out of player account"
+                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md border border-surface-foreground/20 bg-surface-foreground/10 px-2.5 text-xs font-semibold text-surface-foreground transition-colors hover:bg-surface-foreground/20"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Logout</span>
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <Link
+                to="/auth"
+                search={{ tab: "login" }}
+                className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md border border-surface-foreground/20 bg-surface-foreground/10 px-2.5 text-xs font-semibold text-surface-foreground transition-colors hover:bg-surface-foreground/20"
+              >
+                Login
+              </Link>
+              <Link
+                to="/auth"
+                search={{ tab: "register" }}
+                className="hidden h-8 items-center justify-center whitespace-nowrap rounded-md bg-green-700 px-2.5 text-xs font-bold text-white transition-colors hover:bg-green-800 lg:inline-flex"
+              >
+                Sign up
+              </Link>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <div
+        className={
+          showKioskBetSlip
+            ? "grid min-h-0 flex-1 grid-cols-[235px_minmax(0,1fr)_285px] gap-3 overflow-hidden p-3 lg:grid-cols-[300px_minmax(0,1fr)_370px] xl:grid-cols-[345px_minmax(0,1fr)_415px] 2xl:grid-cols-[400px_minmax(0,1fr)_460px]"
+            : "grid min-h-0 flex-1 grid-cols-[235px_minmax(0,1fr)] gap-3 overflow-hidden p-3 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[345px_minmax(0,1fr)] 2xl:grid-cols-[400px_minmax(0,1fr)]"
+        }
+      >
+        <aside
+          aria-label="Kiosk navigation sidebar"
+          className="h-full min-h-0 overflow-hidden rounded-md border border-border bg-card shadow-[var(--shadow-card)]"
+        >
+          <SidebarMenuContent variant="kiosk" />
+        </aside>
+
+        <div className="min-w-0 h-full min-h-0 overflow-y-auto hover-scrollbar">
+          <Outlet />
+        </div>
+
+        {showKioskBetSlip && <BetSlip slot="kiosk" />}
+      </div>
+    </div>
+  );
+}
+
+function AppLayoutShell() {
+  const { isKioskLayout } = useKiosk();
+
+  if (isKioskLayout) {
+    return (
+      <>
+        <KioskWorkspaceShell />
+        <KioskAccessDialog />
+        <RealityCheckDialog />
+        <Toaster />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="min-h-screen bg-background pb-20 pt-30 md:pb-8">
+        <SiteHeader />
+        <ProductStrip />
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        <Outlet />
+        <SiteFooter />
+        <BottomNav />
+      </div>
+      <KioskAccessDialog />
+      <RealityCheckDialog />
+      <Toaster />
+    </>
+  );
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
@@ -164,17 +359,13 @@ function RootComponent() {
       <AuthProvider>
         <FavoritesProvider>
           <WalletProvider>
-            <BetSlipProvider>
-              <div className="min-h-screen bg-background pb-20 pt-30 md:pb-8">
-                <SiteHeader />
-                <ProductStrip />
-                {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-                <Outlet />
-                <SiteFooter />
-                <BottomNav />
-              </div>
-              <Toaster />
-            </BetSlipProvider>
+            <ResponsibleGamingProvider>
+              <BetSlipProvider>
+                <KioskProvider>
+                  <AppLayoutShell />
+                </KioskProvider>
+              </BetSlipProvider>
+            </ResponsibleGamingProvider>
           </WalletProvider>
         </FavoritesProvider>
       </AuthProvider>

@@ -207,6 +207,58 @@ export interface UserFavoritesPayload {
   updatedAt: string;
 }
 
+export type SelfExclusionDuration = "24h" | "7d" | "30d" | "6m" | "1y" | "5y" | "permanent";
+
+export type LimitFieldKey =
+  | "dailyDepositLimit"
+  | "weeklyDepositLimit"
+  | "monthlyDepositLimit"
+  | "dailyLossLimit"
+  | "maxSingleStake";
+
+export interface ResponsibleGamingLimits {
+  dailyDepositLimit: number | null;
+  weeklyDepositLimit: number | null;
+  monthlyDepositLimit: number | null;
+  dailyLossLimit: number | null;
+  maxSingleStake: number | null;
+  realityCheckMinutes: number | null;
+  dailySessionMinutes: number | null;
+  marketingOptOut: boolean;
+}
+
+export interface PendingLimitChange {
+  field: LimitFieldKey;
+  newValue: number | null;
+  requestedAt: string;
+  effectiveAt: string;
+}
+
+export interface SelfExclusionRecord {
+  active: boolean;
+  type: "timeout" | "self_exclusion";
+  duration: SelfExclusionDuration;
+  startedAt: string;
+  endsAt: string | null;
+  reason: string | null;
+  irreversible: boolean;
+}
+
+export interface ResponsibleGamingUsage {
+  dailyDeposited: number;
+  weeklyDeposited: number;
+  monthlyDeposited: number;
+  dailyStaked: number;
+}
+
+export interface ResponsibleGamingPayload {
+  limits: ResponsibleGamingLimits;
+  pendingChanges: PendingLimitChange[];
+  selfExclusion: SelfExclusionRecord | null;
+  usage: ResponsibleGamingUsage;
+  updatedAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -722,6 +774,76 @@ export const smartBetApi = {
         method: "PUT",
         headers: userId ? { "X-User-Id": userId } : undefined,
         body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  // ── 9. Kiosk Technician Authorization ─────────────────────────────────────
+  async verifyKioskTechnician(
+    pin: string,
+    terminalId?: string,
+  ): Promise<{
+    authorized: boolean;
+    technicianName?: string;
+    terminalId?: string;
+    verifiedAt?: string;
+    error?: string;
+  }> {
+    return fetchJson(buildUrl(API_CONFIG.backendUrl, "/api/Kiosk/VerifyTechnician"), {
+      method: "POST",
+      body: JSON.stringify({ pin, terminalId }),
+    });
+  },
+
+  // ── 10. Responsible Gaming & Self-Exclusion ───────────────────────────────
+  async getResponsibleGaming(userId?: string): Promise<ResponsibleGamingPayload> {
+    return fetchJson<ResponsibleGamingPayload>(
+      buildUrl(API_CONFIG.backendUrl, "/api/Online/ResponsibleGaming"),
+      {
+        method: "GET",
+        headers: userId ? { "X-User-Id": userId } : undefined,
+      },
+    );
+  },
+
+  async saveResponsibleGamingLimits(
+    limits: Partial<ResponsibleGamingLimits>,
+    userId?: string,
+  ): Promise<ResponsibleGamingPayload> {
+    return fetchJson<ResponsibleGamingPayload>(
+      buildUrl(API_CONFIG.backendUrl, "/api/Online/ResponsibleGaming"),
+      {
+        method: "PUT",
+        headers: userId ? { "X-User-Id": userId } : undefined,
+        body: JSON.stringify({ limits }),
+      },
+    );
+  },
+
+  async activateSelfExclusion(
+    payload: { duration: SelfExclusionDuration; reason?: string },
+    userId?: string,
+  ): Promise<ResponsibleGamingPayload> {
+    return fetchJson<ResponsibleGamingPayload>(
+      buildUrl(API_CONFIG.backendUrl, "/api/Online/ResponsibleGaming/SelfExclude"),
+      {
+        method: "POST",
+        headers: userId ? { "X-User-Id": userId } : undefined,
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async cancelPendingLimitChange(
+    field: LimitFieldKey,
+    userId?: string,
+  ): Promise<ResponsibleGamingPayload> {
+    return fetchJson<ResponsibleGamingPayload>(
+      buildUrl(API_CONFIG.backendUrl, "/api/Online/ResponsibleGaming/CancelPending"),
+      {
+        method: "POST",
+        headers: userId ? { "X-User-Id": userId } : undefined,
+        body: JSON.stringify({ field }),
       },
     );
   },
