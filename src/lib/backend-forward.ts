@@ -9,10 +9,6 @@
 /** Longer than the 35s the browser waits for a payment, so the browser gives up first. */
 const FORWARD_TIMEOUT_MS = 40000;
 
-/** The only backend that may take a deposit; local development never does. */
-const PAYMENTS_HOST = "online.smartbet.ug";
-const DEPOSIT_ROUTE = "/api/online/mobilemoneydepositrequest";
-
 /** Sign-in routes as the new api names them; used only when an auth url is set. */
 const AUTH_ROUTES: Record<string, string> = {
   "/api/account/changepassword": "/api/Auth/ChangePassword",
@@ -63,13 +59,7 @@ export async function forwardToBackend(
 
   let upstream: Response;
   try {
-    const target = resolveBackendUrl(path, search);
-    const route = target.pathname.toLowerCase().replace(/\/+$/, "");
-    if (route === DEPOSIT_ROUTE && target.hostname !== PAYMENTS_HOST) {
-      return errorResponse("Deposits are switched off on the test systems.", 403);
-    }
-
-    upstream = await fetch(target, {
+    upstream = await fetch(resolveBackendUrl(path, search), {
       method: request.method,
       headers,
       body,
