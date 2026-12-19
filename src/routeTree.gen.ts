@@ -16,7 +16,9 @@ import { Route as BookingCodeRouteImport } from './routes/booking-code'
 import { Route as CasinoRouteImport } from './routes/casino'
 import { Route as CrashRouteImport } from './routes/crash'
 import { Route as DepositRouteImport } from './routes/deposit'
+import { Route as FavoritesRouteImport } from './routes/favorites'
 import { Route as LiveRouteImport } from './routes/live'
+import { Route as ResponsibleGamingRouteImport } from './routes/responsible-gaming'
 import { Route as SportsRouteImport } from './routes/sports'
 import { Route as TransactionsRouteImport } from './routes/transactions'
 import { Route as WithdrawRouteImport } from './routes/withdraw'
@@ -59,9 +61,19 @@ const DepositRoute = DepositRouteImport.update({
   path: '/deposit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FavoritesRoute = FavoritesRouteImport.update({
+  id: '/favorites',
+  path: '/favorites',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LiveRoute = LiveRouteImport.update({
   id: '/live',
   path: '/live',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResponsibleGamingRoute = ResponsibleGamingRouteImport.update({
+  id: '/responsible-gaming',
+  path: '/responsible-gaming',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SportsRoute = SportsRouteImport.update({
@@ -103,7 +115,9 @@ export interface FileRoutesByFullPath {
   '/casino': typeof CasinoRoute
   '/crash': typeof CrashRoute
   '/deposit': typeof DepositRoute
+  '/favorites': typeof FavoritesRoute
   '/live': typeof LiveRoute
+  '/responsible-gaming': typeof ResponsibleGamingRoute
   '/sports': typeof SportsRoute
   '/transactions': typeof TransactionsRoute
   '/withdraw': typeof WithdrawRoute
@@ -119,7 +133,9 @@ export interface FileRoutesByTo {
   '/casino': typeof CasinoRoute
   '/crash': typeof CrashRoute
   '/deposit': typeof DepositRoute
+  '/favorites': typeof FavoritesRoute
   '/live': typeof LiveRoute
+  '/responsible-gaming': typeof ResponsibleGamingRoute
   '/sports': typeof SportsRoute
   '/transactions': typeof TransactionsRoute
   '/withdraw': typeof WithdrawRoute
@@ -136,7 +152,9 @@ export interface FileRoutesById {
   '/casino': typeof CasinoRoute
   '/crash': typeof CrashRoute
   '/deposit': typeof DepositRoute
+  '/favorites': typeof FavoritesRoute
   '/live': typeof LiveRoute
+  '/responsible-gaming': typeof ResponsibleGamingRoute
   '/sports': typeof SportsRoute
   '/transactions': typeof TransactionsRoute
   '/withdraw': typeof WithdrawRoute
@@ -154,7 +172,9 @@ export interface FileRouteTypes {
     | '/casino'
     | '/crash'
     | '/deposit'
+    | '/favorites'
     | '/live'
+    | '/responsible-gaming'
     | '/sports'
     | '/transactions'
     | '/withdraw'
@@ -170,7 +190,9 @@ export interface FileRouteTypes {
     | '/casino'
     | '/crash'
     | '/deposit'
+    | '/favorites'
     | '/live'
+    | '/responsible-gaming'
     | '/sports'
     | '/transactions'
     | '/withdraw'
@@ -186,7 +208,9 @@ export interface FileRouteTypes {
     | '/casino'
     | '/crash'
     | '/deposit'
+    | '/favorites'
     | '/live'
+    | '/responsible-gaming'
     | '/sports'
     | '/transactions'
     | '/withdraw'
@@ -203,7 +227,9 @@ export interface RootRouteChildren {
   CasinoRoute: typeof CasinoRoute
   CrashRoute: typeof CrashRoute
   DepositRoute: typeof DepositRoute
+  FavoritesRoute: typeof FavoritesRoute
   LiveRoute: typeof LiveRoute
+  ResponsibleGamingRoute: typeof ResponsibleGamingRoute
   SportsRoute: typeof SportsRoute
   TransactionsRoute: typeof TransactionsRoute
   WithdrawRoute: typeof WithdrawRoute
@@ -263,11 +289,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DepositRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/favorites': {
+      id: '/favorites'
+      path: '/favorites'
+      fullPath: '/favorites'
+      preLoaderRoute: typeof FavoritesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/live': {
       id: '/live'
       path: '/live'
       fullPath: '/live'
       preLoaderRoute: typeof LiveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/responsible-gaming': {
+      id: '/responsible-gaming'
+      path: '/responsible-gaming'
+      fullPath: '/responsible-gaming'
+      preLoaderRoute: typeof ResponsibleGamingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sports': {
@@ -323,7 +363,9 @@ const rootRouteChildren: RootRouteChildren = {
   CasinoRoute: CasinoRoute,
   CrashRoute: CrashRoute,
   DepositRoute: DepositRoute,
+  FavoritesRoute: FavoritesRoute,
   LiveRoute: LiveRoute,
+  ResponsibleGamingRoute: ResponsibleGamingRoute,
   SportsRoute: SportsRoute,
   TransactionsRoute: TransactionsRoute,
   WithdrawRoute: WithdrawRoute,
