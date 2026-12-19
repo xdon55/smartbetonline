@@ -1,38 +1,38 @@
 /**
- * hooks/use-live-games.ts
+ * hooks/use-live-matches.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * React hook that streams real-time live games from the live event stream (https://live.smbet.net/events).
+ * React hook that streams real-time live matches from the live event stream (https://live.smbet.net/events).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { useEffect, useState, useCallback } from "react";
-import { liveGamesSocket, type LiveSocketStatus } from "@/lib/socket-live-games";
+import { liveMatchesFeed, type LiveFeedStatus } from "@/lib/live-matches";
 import { matches as fallbackMatches, type Match } from "@/lib/betting-data";
 
 let cachedLiveMatches: Match[] = [];
 
-export function useLiveGames() {
-  const [socketMatches, setSocketMatches] = useState<Match[]>(() => {
-    const existing = liveGamesSocket.getMatches();
+export function useLiveMatches() {
+  const [feedMatches, setFeedMatches] = useState<Match[]>(() => {
+    const existing = liveMatchesFeed.getMatches();
     return existing.length > 0 ? existing : cachedLiveMatches;
   });
-  const [status, setStatus] = useState<LiveSocketStatus>(() =>
-    typeof window !== "undefined" ? liveGamesSocket.getStatus() : "connecting",
+  const [status, setStatus] = useState<LiveFeedStatus>(() =>
+    typeof window !== "undefined" ? liveMatchesFeed.getStatus() : "connecting",
   );
   const [loading, setLoading] = useState<boolean>(
-    () => socketMatches.length === 0 && cachedLiveMatches.length === 0,
+    () => feedMatches.length === 0 && cachedLiveMatches.length === 0,
   );
 
   useEffect(() => {
     // Subscribe to the live event stream
-    const unsubscribeMatches = liveGamesSocket.subscribe((liveList) => {
+    const unsubscribeMatches = liveMatchesFeed.subscribe((liveList) => {
       if (liveList && liveList.length > 0) {
         cachedLiveMatches = liveList;
-        setSocketMatches(liveList);
+        setFeedMatches(liveList);
         setLoading(false);
       }
     });
 
-    const unsubscribeStatus = liveGamesSocket.subscribeStatus((newStatus) => {
+    const unsubscribeStatus = liveMatchesFeed.subscribeStatus((newStatus) => {
       setStatus(newStatus);
       if (newStatus === "connected" || newStatus === "error") {
         setLoading(false);
@@ -46,13 +46,13 @@ export function useLiveGames() {
   }, []);
 
   const refresh = useCallback(async () => {
-    await liveGamesSocket.requestRefresh();
+    await liveMatchesFeed.requestRefresh();
     // Re-check after reconnection snapshot arrives
     setTimeout(() => {
-      const current = liveGamesSocket.getMatches();
+      const current = liveMatchesFeed.getMatches();
       if (current.length > 0) {
         cachedLiveMatches = current;
-        setSocketMatches(current);
+        setFeedMatches(current);
       }
       setLoading(false);
     }, 450);
@@ -60,15 +60,15 @@ export function useLiveGames() {
 
   // Use real socket matches if available, else cached, else fallback
   const displayMatches =
-    socketMatches.length > 0
-      ? socketMatches
+    feedMatches.length > 0
+      ? feedMatches
       : cachedLiveMatches.length > 0
         ? cachedLiveMatches
         : fallbackMatches.filter((m) => m.live);
 
   return {
     matches: displayMatches,
-    endedMatches: liveGamesSocket.getEndedMatches(),
+    endedMatches: liveMatchesFeed.getEndedMatches(),
     status,
     loading: loading && displayMatches.length === 0,
     refresh,

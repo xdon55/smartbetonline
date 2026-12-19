@@ -1,8 +1,8 @@
 /**
  * routes/index.tsx — HOME page.
- * Promotional slideshow banner, top leagues carousel, "Big games" match
+ * Promotional slideshow banner, top leagues carousel, "Big matches"
  * carousel, "Multiple of the day" combo cards (Add to Betslip pushes all
- * legs into the slip), a football-first sports games list (5 at a time,
+ * legs into the slip), a football-first sports match list (5 at a time,
  * more via button or scroll), and one row of trending casino/crash games.
  * All content is mock data from lib/betting-data.ts and lib/casino-data.ts.
  */
@@ -27,8 +27,8 @@ import { BetSlip } from "@/components/bet-slip";
 import { useBetSlip } from "@/lib/betslip";
 import { useAuth } from "@/hooks/use-auth";
 import { useFavorites } from "@/lib/favorites";
-import { usePrematchGames } from "@/hooks/use-prematch-games";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useNormalMatches } from "@/hooks/use-normal-matches";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/")({
@@ -206,13 +206,13 @@ function SectionHead({
   );
 }
 
-function SportsGamesSection({ feedMatches }: { feedMatches: typeof matches }) {
+function SportsMatchesSection({ feedMatches }: { feedMatches: typeof matches }) {
   const activePool = feedMatches.length > 0 ? feedMatches : matches;
   const sportMatches = [...activePool]
     .sort((a, b) => Number(b.sport === "Football") - Number(a.sport === "Football"))
     .sort((a, b) => Number(b.popular) - Number(a.popular));
   const shown = sportMatches.slice(0, 10);
-  const totalGames = sportMatches.length;
+  const totalMatches = sportMatches.length;
 
   return (
     <div className="space-y-3">
@@ -221,14 +221,14 @@ function SportsGamesSection({ feedMatches }: { feedMatches: typeof matches }) {
         {shown.map((m) => (
           <MatchCard key={m.id} match={m} />
         ))}
-        {totalGames > 0 && (
+        {totalMatches > 0 && (
           <div className="flex justify-center border-t border-border/60 bg-muted/20 p-2.5">
             <Link
               to="/sports"
               className="inline-flex items-center gap-1.5 text-xs font-bold text-accent transition-colors hover:text-accent/80 hover:underline"
             >
               <span>See all</span>
-              <span className="font-mono">({totalGames})</span>
+              <span className="font-mono">({totalMatches})</span>
             </Link>
           </div>
         )}
@@ -308,8 +308,8 @@ function MyFavoritesSection({
 
 function HomePage() {
   const { isKioskLayout } = useKiosk();
-  const { matches: feedMatches } = usePrematchGames();
-  const { matches: liveMatches } = useLiveGames();
+  const { matches: feedMatches } = useNormalMatches();
+  const { matches: liveMatches } = useLiveMatches();
   const combos = useCombos(feedMatches);
   const { toggle, has } = useBetSlip();
   const { isLeagueFavorited, toggleFavoriteLeague, isMatchFavorited, toggleFavoriteMatch } =
@@ -393,7 +393,7 @@ function HomePage() {
         )}
 
         <div className="space-y-3">
-          <SectionHead title="Big games" icon={Flame} to="/sports" />
+          <SectionHead title="Big matches" icon={Flame} to="/sports" />
           <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-1 md:px-0">
             {featured.map((m) => {
               const market = m.markets.find((k) => k.id === "1x2") ?? m.markets[0]!;
@@ -579,7 +579,7 @@ function HomePage() {
           </div>
         </div>
 
-        <SportsGamesSection feedMatches={feedMatches} />
+        <SportsMatchesSection feedMatches={feedMatches} />
 
         <div className="space-y-3">
           <SectionHead title="Trending" icon={Sparkles} to="/casino" />

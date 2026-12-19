@@ -16,7 +16,7 @@ import {
 import { formatLiveClock, formatUgx } from "@/lib/betting-data";
 import { smartBetApi } from "@/lib/api-smartbet";
 import { useAuth } from "@/hooks/use-auth";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { getSinglePaneMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/my-bets/$betId")({
@@ -49,7 +49,7 @@ function BetReceipt() {
   const { isKioskLayout } = useKiosk();
   const { isAuthenticated, loading: authLoading } = useAuth();
   const { bets } = useBetSlip();
-  const { matches: liveMatches, endedMatches } = useLiveGames();
+  const { matches: liveMatches, endedMatches } = useLiveMatches();
   const [fetchedEntry, setFetchedEntry] = useState<{
     lookupId: string;
     bet: PlacedBet;

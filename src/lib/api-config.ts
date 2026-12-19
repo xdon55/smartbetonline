@@ -5,11 +5,11 @@
  *
  * Configured URLs:
  * - gamesBaseUrl: https://api-games.smbet.net/
- *   Provides prematch games, odds, top matches, and country/league structures.
+ *   Provides normal matches, odds, top matches, and country/league structures.
  * - backendUrl: Same-origin in browser ("") routing via server proxy, or
  *   https://online.smartbet.ug/ during direct server calls.
  * - liveGamesBaseUrl: https://live.smbet.net
- *   Provides real-time live game events (GET /events, Server-Sent Events), scores, and odds.
+ *   Provides real-time live match events (GET /events, Server-Sent Events), scores, and odds.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 

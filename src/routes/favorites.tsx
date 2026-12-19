@@ -12,8 +12,8 @@ import { BetSlip } from "@/components/bet-slip";
 import { useAuth } from "@/hooks/use-auth";
 import { flagFor, matches as fallbackMatches, type Match } from "@/lib/betting-data";
 import { normalizeLeagueKey, useFavorites } from "@/lib/favorites";
-import { useLiveGames } from "@/hooks/use-live-games";
-import { usePrematchGames } from "@/hooks/use-prematch-games";
+import { useLiveMatches } from "@/hooks/use-live-matches";
+import { useNormalMatches } from "@/hooks/use-normal-matches";
 import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
 export const Route = createFileRoute("/favorites")({
@@ -47,8 +47,8 @@ function FavoritesPage() {
     clearFavorites,
   } = useFavorites();
 
-  const { matches: liveMatches } = useLiveGames();
-  const { matches: prematchMatches } = usePrematchGames();
+  const { matches: liveMatches } = useLiveMatches();
+  const { matches: normalMatches } = useNormalMatches();
 
   const [filterMode, setFilterMode] = useState<"all" | "live">("all");
   const [expandedLeagueKeys, setExpandedLeagueKeys] = useState<Record<string, boolean>>({});
@@ -56,16 +56,16 @@ function FavoritesPage() {
   // Combined live-first match lookup map
   const activeMatchMap = useMemo(() => {
     const map = new Map<string, Match>();
-    const prematchPool = prematchMatches.length ? prematchMatches : fallbackMatches;
-    for (const m of prematchPool) {
+    const normalPool = normalMatches.length ? normalMatches : fallbackMatches;
+    for (const m of normalPool) {
       map.set(m.id, m);
     }
-    // Live feed overrides prematch snapshot with real-time clock, score & odds
+    // Live feed overrides normal snapshot with real-time clock, score & odds
     for (const m of liveMatches) {
       map.set(m.id, m);
     }
     return map;
-  }, [liveMatches, prematchMatches]);
+  }, [liveMatches, normalMatches]);
 
   // Group all active matches by canonical league key for pinned league cards
   const matchesByLeagueKey = useMemo(() => {
@@ -89,11 +89,11 @@ function FavoritesPage() {
     };
 
     for (const m of liveMatches) pushMatch(m, true);
-    const prematchPool = prematchMatches.length ? prematchMatches : fallbackMatches;
-    for (const m of prematchPool) pushMatch(m, Boolean(m.live));
+    const normalPool = normalMatches.length ? normalMatches : fallbackMatches;
+    for (const m of normalPool) pushMatch(m, Boolean(m.live));
 
     return map;
-  }, [liveMatches, prematchMatches]);
+  }, [liveMatches, normalMatches]);
 
   const resolvedPinnedMatches = useMemo(() => {
     const items = favoriteMatches.map((fav) => {

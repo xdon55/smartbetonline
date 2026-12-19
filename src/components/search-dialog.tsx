@@ -10,20 +10,20 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Search, X } from "lucide-react";
 import { matches as fallbackMatches, flagFor, formatLiveClock } from "@/lib/betting-data";
-import { usePrematchGames } from "@/hooks/use-prematch-games";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useNormalMatches } from "@/hooks/use-normal-matches";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 
 export function SearchDialog() {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
 
-  const { matches: prematchMatches } = usePrematchGames();
-  const { matches: liveMatches } = useLiveGames();
+  const { matches: normalMatches } = useNormalMatches();
+  const { matches: liveMatches } = useLiveMatches();
 
   const allAvailableMatches = useMemo(() => {
-    const combined = [...liveMatches, ...prematchMatches];
+    const combined = [...liveMatches, ...normalMatches];
     return combined.length > 0 ? combined : fallbackMatches;
-  }, [liveMatches, prematchMatches]);
+  }, [liveMatches, normalMatches]);
 
   const results = useMemo(() => {
     const term = q.trim().toLowerCase();

@@ -24,8 +24,8 @@ import {
   Trophy,
 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { usePrematchGames } from "@/hooks/use-prematch-games";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useNormalMatches } from "@/hooks/use-normal-matches";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { matches as fallbackMatches, flagFor } from "@/lib/betting-data";
 import { useFavorites } from "@/lib/favorites";
 import { loadPersistedLeagues } from "@/components/sports-filters";
@@ -53,15 +53,12 @@ export function SidebarMenuContent({
   const ticketInputId = useId();
   const navigate = useNavigate();
 
-  const { matches: prematchMatches } = usePrematchGames();
-  const { matches: liveMatches } = useLiveGames();
+  const { matches: normalMatches } = useNormalMatches();
+  const { matches: liveMatches } = useLiveMatches();
   const { isLeagueFavorited, toggleFavoriteLeague } = useFavorites();
 
   // Combine feeds for full sports coverage
-  const allMatches = [
-    ...(prematchMatches.length ? prematchMatches : fallbackMatches),
-    ...liveMatches,
-  ];
+  const allMatches = [...(normalMatches.length ? normalMatches : fallbackMatches), ...liveMatches];
 
   // De-duplicate matches by id
   const uniqueMatchesMap = new Map<string, (typeof allMatches)[0]>();
@@ -75,11 +72,11 @@ export function SidebarMenuContent({
   // Aggregate real countries and leagues with counts
   type CountryItem = {
     country: string;
-    totalGames: number;
+    totalMatches: number;
     leagues: Array<{ name: string; count: number }>;
   };
 
-  const countriesMap = new Map<string, { totalGames: number; leagues: Map<string, number> }>();
+  const countriesMap = new Map<string, { totalMatches: number; leagues: Map<string, number> }>();
 
   for (const m of matchPool) {
     const cName = m.country || "International";
@@ -87,22 +84,22 @@ export function SidebarMenuContent({
 
     let cObj = countriesMap.get(cName);
     if (!cObj) {
-      cObj = { totalGames: 0, leagues: new Map<string, number>() };
+      cObj = { totalMatches: 0, leagues: new Map<string, number>() };
       countriesMap.set(cName, cObj);
     }
-    cObj.totalGames++;
+    cObj.totalMatches++;
     cObj.leagues.set(lName, (cObj.leagues.get(lName) || 0) + 1);
   }
 
   const realCountriesWithLeagues: CountryItem[] = Array.from(countriesMap.entries())
     .map(([country, data]) => ({
       country,
-      totalGames: data.totalGames,
+      totalMatches: data.totalMatches,
       leagues: Array.from(data.leagues.entries())
         .map(([name, count]) => ({ name, count }))
         .sort((a, b) => b.count - a.count),
     }))
-    .sort((a, b) => b.totalGames - a.totalGames);
+    .sort((a, b) => b.totalMatches - a.totalMatches);
 
   const { pathname, search } = useRouterState({
     select: (s) => ({
@@ -273,7 +270,7 @@ export function SidebarMenuContent({
             Countries &amp; leagues
           </p>
           <span className="font-mono text-[11px] text-muted-foreground">
-            {matchPool.length} games
+            {matchPool.length} matches
           </span>
         </div>
 
@@ -306,7 +303,7 @@ export function SidebarMenuContent({
 
                   <div className="ml-2 flex shrink-0 items-center gap-1.5">
                     <span className="font-mono text-xs font-bold text-muted-foreground">
-                      ({c.totalGames})
+                      ({c.totalMatches})
                     </span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform duration-300 ${isExpanded ? "rotate-180" : ""}`}

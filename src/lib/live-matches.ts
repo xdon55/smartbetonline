@@ -1,34 +1,34 @@
 /**
- * socket-live-games.ts
+ * live-matches.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Server-Sent Events connection manager for live games, scores, odds, and status.
+ * Server-Sent Events connection manager for live matches, scores, odds, and status.
  *
  * Targets:
  * - liveGamesBaseUrl: https://live.smbet.net (GET /events)
  *
  * The service picks the tenant from the page's Origin, so the site's host must be
- * registered there; an unknown host connects but receives no games.
+ * registered there; an unknown host connects but receives no matches.
  *
  * Listens for:
- * - 'buffers': Base64 protobuf-encoded games (bet720_protocol_buffers.Event), sent on connect.
- * - 'buffer-diffs': JSON with only the fields of one game that changed.
- * - 'expired-key': IDs of live games to remove.
+ * - 'buffers': Base64 protobuf-encoded matches (bet720_protocol_buffers.Event), sent on connect.
+ * - 'buffer-diffs': JSON with only the fields of one match that changed.
+ * - 'expired-key': IDs of live matches to remove.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import protobuf from "protobufjs";
 import { API_CONFIG } from "./api-config";
 import {
-  adaptLiveGame,
+  adaptLiveMatch,
   applyLiveDiff,
-  type LiveGameDiff,
-  type LiveSocketGameRaw,
+  type LiveMatchDiff,
+  type LiveMatchRaw,
 } from "./matches-adapter";
 import { filterLiveMarkets, type Match } from "./betting-data";
 
-export type LiveSocketStatus = "connecting" | "connected" | "disconnected" | "error";
+export type LiveFeedStatus = "connecting" | "connected" | "disconnected" | "error";
 
-type LiveGamesListener = (matches: Match[]) => void;
-type StatusListener = (status: LiveSocketStatus) => void;
+type LiveMatchesListener = (matches: Match[]) => void;
+type StatusListener = (status: LiveFeedStatus) => void;
 
 const RETRY_DELAY_MS = 5000;
 
@@ -123,14 +123,14 @@ function decodeBase64ToUint8Array(input: unknown): Uint8Array | null {
   return null;
 }
 
-class LiveGamesSocketManager {
+class LiveMatchesFeed {
   private events: EventSource | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private rawGames = new Map<string, LiveSocketGameRaw>();
-  private status: LiveSocketStatus = "disconnected";
+  private rawMatches = new Map<string, LiveMatchRaw>();
+  private status: LiveFeedStatus = "disconnected";
   private liveMatchesMap = new Map<string, Match>();
   private endedMatchesMap = new Map<string, Match>();
-  private matchListeners = new Set<LiveGamesListener>();
+  private matchListeners = new Set<LiveMatchesListener>();
   private statusListeners = new Set<StatusListener>();
   private eventType: protobuf.Type | null = null;
 
@@ -185,9 +185,9 @@ class LiveGamesSocketManager {
     this.events = events;
 
     events.onopen = () => {
-      // Every connection starts with a full snapshot, so games that ended while disconnected go
+      // Every connection starts with a full snapshot, so matches that ended while disconnected go
       this.liveMatchesMap.clear();
-      this.rawGames.clear();
+      this.rawMatches.clear();
       this.updateStatus("connected");
     };
 
@@ -213,7 +213,7 @@ class LiveGamesSocketManager {
     this.events = null;
   }
 
-  private updateStatus(newStatus: LiveSocketStatus) {
+  private updateStatus(newStatus: LiveFeedStatus) {
     this.status = newStatus;
     for (const listener of this.statusListeners) {
       try {
@@ -237,14 +237,14 @@ class LiveGamesSocketManager {
             arrays: true,
             objects: true,
             defaults: true,
-          }) as { obj?: LiveSocketGameRaw[] };
+          }) as { obj?: LiveMatchRaw[] };
 
-          const games = eventObj.obj || [];
-          for (const raw of games) {
+          const matches = eventObj.obj || [];
+          for (const raw of matches) {
             if (!raw || !raw.std) continue;
             // Ignore Esoccer if desired
             if (raw.inf && raw.inf.toLowerCase().includes("esoccer")) continue;
-            this.storeGame(raw);
+            this.storeMatch(raw);
           }
 
           this.broadcastMatches();
@@ -255,23 +255,23 @@ class LiveGamesSocketManager {
       }
 
       // 2. Direct JSON fallback if already decoded
-      let games: LiveSocketGameRaw[] = [];
+      let matches: LiveMatchRaw[] = [];
       if (Array.isArray(payload)) {
-        games = payload as LiveSocketGameRaw[];
+        matches = payload as LiveMatchRaw[];
       } else if (typeof payload === "object" && payload !== null) {
         const obj = payload as Record<string, unknown>;
         if (Array.isArray(obj["obj"])) {
-          games = obj["obj"] as LiveSocketGameRaw[];
+          matches = obj["obj"] as LiveMatchRaw[];
         } else if (Array.isArray(obj["data"])) {
-          games = obj["data"] as LiveSocketGameRaw[];
+          matches = obj["data"] as LiveMatchRaw[];
         } else if (Array.isArray(obj["games"])) {
-          games = obj["games"] as LiveSocketGameRaw[];
+          matches = obj["games"] as LiveMatchRaw[];
         }
       }
 
-      for (const raw of games) {
+      for (const raw of matches) {
         if (!raw) continue;
-        this.storeGame(raw);
+        this.storeMatch(raw);
       }
 
       this.broadcastMatches();
@@ -282,21 +282,21 @@ class LiveGamesSocketManager {
 
   private handleDiff(payload: string) {
     try {
-      const diff = JSON.parse(payload) as LiveGameDiff;
-      const raw = this.rawGames.get(String(diff.std ?? ""));
+      const diff = JSON.parse(payload) as LiveMatchDiff;
+      const raw = this.rawMatches.get(String(diff.std ?? ""));
       if (!raw) return;
 
-      this.storeGame(applyLiveDiff(raw, diff));
+      this.storeMatch(applyLiveDiff(raw, diff));
       this.broadcastMatches();
     } catch (err) {
       console.warn("[Live Feed] Error parsing diff payload:", err);
     }
   }
 
-  private storeGame(raw: LiveSocketGameRaw) {
+  private storeMatch(raw: LiveMatchRaw) {
     const existingMatch = this.liveMatchesMap.get(String(raw.std));
-    const adapted = adaptLiveGame(raw, existingMatch);
-    this.rawGames.set(adapted.id, raw);
+    const adapted = adaptLiveMatch(raw, existingMatch);
+    this.rawMatches.set(adapted.id, raw);
     this.endedMatchesMap.delete(adapted.id);
     this.liveMatchesMap.set(adapted.id, adapted);
   }
@@ -314,7 +314,7 @@ class LiveGamesSocketManager {
       });
     }
     this.liveMatchesMap.delete(cleanId);
-    this.rawGames.delete(cleanId);
+    this.rawMatches.delete(cleanId);
   }
 
   private handleExpiredKey(expiredId: unknown) {
@@ -346,7 +346,7 @@ class LiveGamesSocketManager {
     }
   }
 
-  public subscribe(listener: LiveGamesListener): () => void {
+  public subscribe(listener: LiveMatchesListener): () => void {
     this.matchListeners.add(listener);
     // Immediately emit current cached live matches
     listener(Array.from(this.liveMatchesMap.values()));
@@ -380,9 +380,9 @@ class LiveGamesSocketManager {
     return Array.from(this.endedMatchesMap.values());
   }
 
-  public getStatus(): LiveSocketStatus {
+  public getStatus(): LiveFeedStatus {
     return this.status;
   }
 }
 
-export const liveGamesSocket = new LiveGamesSocketManager();
+export const liveMatchesFeed = new LiveMatchesFeed();

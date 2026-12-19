@@ -1,7 +1,7 @@
 /**
  * matches-adapter.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Adapts raw SmartBet prematch games and live socket updates into the
+ * Adapts raw SmartBet normal matches and live socket updates into the
  * application's standard Match, Market, and Outcome data types.
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -12,7 +12,7 @@ import {
   type Outcome,
   type KickoffDay,
 } from "./betting-data";
-import type { PrematchGame, PrematchMatchOdd } from "./api-smartbet";
+import type { NormalMatch, NormalMatchOdd } from "./api-smartbet";
 
 const KNOWN_COUNTRIES = [
   "England",
@@ -169,9 +169,9 @@ const OUTCOME_ORDER: Record<string, string[]> = {
 };
 
 /**
- * Groups raw MatchOdds from the SmartBet games feed into standard Market structures.
+ * Groups raw MatchOdds from the SmartBet matches feed into standard Market structures.
  */
-function groupMatchOddsIntoMarkets(oddsList: PrematchMatchOdd[]): Market[] {
+function groupMatchOddsIntoMarkets(oddsList: NormalMatchOdd[]): Market[] {
   if (!oddsList || !oddsList.length) {
     return [];
   }
@@ -286,21 +286,21 @@ function groupMatchOddsIntoMarkets(oddsList: PrematchMatchOdd[]): Market[] {
 }
 
 /**
- * Adapts a raw PrematchGame from the SmartBet gamesBaseUrl feed to a standard Match.
+ * Adapts a raw NormalMatch from the SmartBet gamesBaseUrl feed to a standard Match.
  */
-export function adaptPrematchGame(game: PrematchGame): Match {
-  const { country, league } = parseCountryAndLeague(game.League, game.Country);
-  const { display: startsAt, day } = formatStartsAt(game.StartTime);
-  const markets = groupMatchOddsIntoMarkets(game.MatchOdds || []);
-  const popular = isPopularLeague(game.League || "");
+export function adaptNormalMatch(match: NormalMatch): Match {
+  const { country, league } = parseCountryAndLeague(match.League, match.Country);
+  const { display: startsAt, day } = formatStartsAt(match.StartTime);
+  const markets = groupMatchOddsIntoMarkets(match.MatchOdds || []);
+  const popular = isPopularLeague(match.League || "");
 
   return {
-    id: String(game.OriginalMatchId || game.MatchNo),
-    sport: game.Sport || "Football",
+    id: String(match.OriginalMatchId || match.MatchNo),
+    sport: match.Sport || "Football",
     league,
     country,
-    home: game.HomeTeamName || "Home Team",
-    away: game.AwayTeamName || "Away Team",
+    home: match.HomeTeamName || "Home Team",
+    away: match.AwayTeamName || "Away Team",
     startsAt,
     day,
     popular,
@@ -310,13 +310,13 @@ export function adaptPrematchGame(game: PrematchGame): Match {
 }
 
 /**
- * Live game entry shape from the buffers event
+ * Live match entry shape from the buffers event
  */
-export interface LiveSocketGameRaw {
+export interface LiveMatchRaw {
   std: number | string; // match ID
   bm?: number; // bookmaker id
   cd?: string | number; // short code
-  b?: number; // game-level blocked/suspended flag
+  b?: number; // match-level blocked/suspended flag
   t1?: { n?: string }; // home team
   t2?: { n?: string }; // away team
   inf?: string; // league
@@ -342,10 +342,10 @@ export interface LiveSocketGameRaw {
   }>;
 }
 
-type LiveRawMarket = NonNullable<LiveSocketGameRaw["bt"]>[number];
+type LiveRawMarket = NonNullable<LiveMatchRaw["bt"]>[number];
 
-/** A buffer-diffs event: the game id and only the fields that changed. */
-export interface LiveGameDiff {
+/** A buffer-diffs event: the match id and only the fields that changed. */
+export interface LiveMatchDiff {
   std?: number | string;
   b?: number | string | null;
   bt?: LiveRawMarket[] | null;
@@ -365,7 +365,7 @@ const BET365 = 365;
 const rawMarketKey = (market: LiveRawMarket): string =>
   `${(market.n ?? "").toUpperCase()}|${market.h ?? ""}`;
 
-function mergeRawMarkets(raw: LiveSocketGameRaw, diff: LiveGameDiff): LiveRawMarket[] {
+function mergeRawMarkets(raw: LiveMatchRaw, diff: LiveMatchDiff): LiveRawMarket[] {
   const current = raw.bt ?? [];
   const incoming = diff.bt ?? [];
 
@@ -380,9 +380,9 @@ function mergeRawMarkets(raw: LiveSocketGameRaw, diff: LiveGameDiff): LiveRawMar
   return [...current.filter((market) => !replaced.has(rawMarketKey(market))), ...incoming];
 }
 
-/** Applies a diff to the last raw game; a field the diff leaves out keeps its value. */
-export function applyLiveDiff(raw: LiveSocketGameRaw, diff: LiveGameDiff): LiveSocketGameRaw {
-  const next: LiveSocketGameRaw = { ...raw, bt: mergeRawMarkets(raw, diff) };
+/** Applies a diff to the last raw match; a field the diff leaves out keeps its value. */
+export function applyLiveDiff(raw: LiveMatchRaw, diff: LiveMatchDiff): LiveMatchRaw {
+  const next: LiveMatchRaw = { ...raw, bt: mergeRawMarkets(raw, diff) };
   const pair = diff.scores?.scoreline?.to;
   const goal =
     typeof pair?.home === "number" && typeof pair.away === "number"
@@ -426,9 +426,9 @@ function formatOrdinal(n: number): string {
 }
 
 /**
- * Adapts a LiveSocketGameRaw into a live Match.
+ * Adapts a LiveMatchRaw into a live Match.
  */
-export function adaptLiveGame(raw: LiveSocketGameRaw, previousMatch?: Match): Match {
+export function adaptLiveMatch(raw: LiveMatchRaw, previousMatch?: Match): Match {
   let homeScore = 0;
   let awayScore = 0;
 
@@ -449,13 +449,13 @@ export function adaptLiveGame(raw: LiveSocketGameRaw, previousMatch?: Match): Ma
 
   const { country, league } = parseCountryAndLeague(raw.inf);
 
-  const isGameBlocked = Boolean(raw.b && raw.b > 0);
+  const isMatchBlocked = Boolean(raw.b && raw.b > 0);
   const hasSnapshotMarkets = Array.isArray(raw.bt);
   const rawMarkets = raw.bt || [];
 
   const markets: Market[] = rawMarkets.map((m) => {
     const rawOdds = m.o || m.items || [];
-    const isMarketBlocked = isGameBlocked || Boolean(m.b && m.b > 0);
+    const isMarketBlocked = isMatchBlocked || Boolean(m.b && m.b > 0);
 
     const rawName = (m.n || "").trim();
     let marketName = rawName || "1X2";
