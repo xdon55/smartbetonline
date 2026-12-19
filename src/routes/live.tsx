@@ -1,6 +1,6 @@
 /**
  * routes/live.tsx — LIVE betting page.
- * Streams real-time in-play fixtures via Socket.IO (wss://socket.smbet.net)
+ * Streams real-time in-play fixtures via the live event stream (https://live.smbet.net/events)
  * with automatic fallback to HTTP games feed polling.
  */
 import { useState } from "react";

@@ -1,7 +1,7 @@
 /**
  * routes/sports.tsx — SPORTS book page.
  * Upcoming / Popular / Live tabs over live and prematch fixtures from
- * SmartBet feeds (https://api-games.smbet.net and wss://socket.smbet.net).
+ * SmartBet feeds (https://api-games.smbet.net and https://live.smbet.net).
  * Desktop uses a 60/40 grid: scrollable match list left, stationary bet slip right.
  */
 import { useCallback, useEffect, useState } from "react";

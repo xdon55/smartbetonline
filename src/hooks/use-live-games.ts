@@ -1,7 +1,7 @@
 /**
  * hooks/use-live-games.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * React hook that streams real-time live games from Socket.IO (wss://socket.smbet.net).
+ * React hook that streams real-time live games from the live event stream (https://live.smbet.net/events).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { useEffect, useState, useCallback } from "react";
@@ -23,7 +23,7 @@ export function useLiveGames() {
   );
 
   useEffect(() => {
-    // Subscribe to Socket.IO live stream
+    // Subscribe to the live event stream
     const unsubscribeMatches = liveGamesSocket.subscribe((liveList) => {
       if (liveList && liveList.length > 0) {
         cachedLiveMatches = liveList;
@@ -39,15 +39,9 @@ export function useLiveGames() {
       }
     });
 
-    // Auto-sync live odds every 12s in background so odds are always 100% up to date
-    const autoInterval = setInterval(() => {
-      liveGamesSocket.requestRefresh();
-    }, 12000);
-
     return () => {
       unsubscribeMatches();
       unsubscribeStatus();
-      clearInterval(autoInterval);
     };
   }, []);
 

@@ -310,10 +310,11 @@ export function adaptPrematchGame(game: PrematchGame): Match {
 }
 
 /**
- * Live game entry shape from Socket.IO buffers event
+ * Live game entry shape from the buffers event
  */
 export interface LiveSocketGameRaw {
   std: number | string; // match ID
+  bm?: number; // bookmaker id
   cd?: string | number; // short code
   b?: number; // game-level blocked/suspended flag
   t1?: { n?: string }; // home team
@@ -339,6 +340,68 @@ export interface LiveSocketGameRaw {
     o?: Array<{ id?: string | number; n?: string; v?: number; b?: number }>;
     items?: Array<{ id?: string | number; n?: string; p?: number; b?: number }>;
   }>;
+}
+
+type LiveRawMarket = NonNullable<LiveSocketGameRaw["bt"]>[number];
+
+/** A buffer-diffs event: the game id and only the fields that changed. */
+export interface LiveGameDiff {
+  std?: number | string;
+  b?: number | string | null;
+  bt?: LiveRawMarket[] | null;
+  btRemove?: string[] | null;
+  p?: number | null;
+  period?: number | null;
+  sc?: { GOAL?: number[]; goal?: number[] } | null;
+  scores?: { scoreline?: { to?: { home?: number; away?: number } } } | null;
+  seconds?: number | string | null;
+  st?: string | null;
+  tm?: number | null;
+  tss?: string | null;
+}
+
+const BET365 = 365;
+
+const rawMarketKey = (market: LiveRawMarket): string =>
+  `${(market.n ?? "").toUpperCase()}|${market.h ?? ""}`;
+
+function mergeRawMarkets(raw: LiveSocketGameRaw, diff: LiveGameDiff): LiveRawMarket[] {
+  const current = raw.bt ?? [];
+  const incoming = diff.bt ?? [];
+
+  // bet365 sends its whole market list; the others send the changed markets and the dropped keys
+  if (raw.bm === BET365 && diff.bt) return incoming;
+
+  const replaced = new Set([
+    ...incoming.map(rawMarketKey),
+    ...(diff.btRemove ?? []).map((key) => key.toUpperCase()),
+  ]);
+
+  return [...current.filter((market) => !replaced.has(rawMarketKey(market))), ...incoming];
+}
+
+/** Applies a diff to the last raw game; a field the diff leaves out keeps its value. */
+export function applyLiveDiff(raw: LiveSocketGameRaw, diff: LiveGameDiff): LiveSocketGameRaw {
+  const next: LiveSocketGameRaw = { ...raw, bt: mergeRawMarkets(raw, diff) };
+  const pair = diff.scores?.scoreline?.to;
+  const goal =
+    typeof pair?.home === "number" && typeof pair.away === "number"
+      ? [pair.home, pair.away]
+      : (diff.sc?.GOAL ?? diff.sc?.goal);
+  const clock = diff.tss ?? diff.seconds;
+  const period = diff.p ?? diff.period;
+
+  if (goal) next.sc = { ...raw.sc, goal };
+  if (diff.b !== undefined && diff.b !== null) next.b = Number(diff.b);
+  if (typeof period === "number") next.p = period;
+  if (typeof diff.tm === "number") next.tm = diff.tm;
+  if (typeof clock === "string" && clock.includes(":")) next.tss = clock;
+  if (diff.st && diff.st !== raw.st) {
+    next.st = diff.st;
+    next.stn = ""; // the diff carries the new state id without its name
+  }
+
+  return next;
 }
 
 function parseScorePair(val?: string | number[]): [number, number] | undefined {

@@ -8,8 +8,8 @@
  *   Provides prematch games, odds, top matches, and country/league structures.
  * - backendUrl: Same-origin in browser ("") routing via server proxy, or
  *   https://online.smartbet.ug/ during direct server calls.
- * - liveGamesBaseUrl: wss://socket.smbet.net
- *   Provides real-time Socket.IO live game events, scores, and odds.
+ * - liveGamesBaseUrl: https://live.smbet.net
+ *   Provides real-time live game events (GET /events, Server-Sent Events), scores, and odds.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -24,7 +24,7 @@ export const API_CONFIG = {
         "https://online.smartbet.ug",
   liveGamesBaseUrl:
     (typeof import.meta !== "undefined" && import.meta.env?.VITE_LIVE_GAMES_BASE_URL) ||
-    "wss://socket.smbet.net",
+    "https://live.smbet.net",
   defaultTimeoutMs: 20000,
   paymentTimeoutMs: 35000,
 } as const;

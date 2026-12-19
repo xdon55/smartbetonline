@@ -1,26 +1,36 @@
 /**
  * socket-live-games.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Real-time Socket.IO connection manager for live games, scores, odds, and status.
+ * Server-Sent Events connection manager for live games, scores, odds, and status.
  *
  * Targets:
- * - liveGamesBaseUrl: wss://socket.smbet.net
+ * - liveGamesBaseUrl: https://live.smbet.net (GET /events)
+ *
+ * The service picks the tenant from the page's Origin, so the site's host must be
+ * registered there; an unknown host connects but receives no games.
  *
  * Listens for:
- * - 'buffers': Base64 protobuf-encoded live game updates (bet720_protocol_buffers.Event).
+ * - 'buffers': Base64 protobuf-encoded games (bet720_protocol_buffers.Event), sent on connect.
+ * - 'buffer-diffs': JSON with only the fields of one game that changed.
  * - 'expired-key': IDs of live games to remove.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-import { io, Socket } from "socket.io-client";
 import protobuf from "protobufjs";
 import { API_CONFIG } from "./api-config";
-import { adaptLiveGame, type LiveSocketGameRaw } from "./matches-adapter";
+import {
+  adaptLiveGame,
+  applyLiveDiff,
+  type LiveGameDiff,
+  type LiveSocketGameRaw,
+} from "./matches-adapter";
 import { filterLiveMarkets, type Match } from "./betting-data";
 
 export type LiveSocketStatus = "connecting" | "connected" | "disconnected" | "error";
 
 type LiveGamesListener = (matches: Match[]) => void;
 type StatusListener = (status: LiveSocketStatus) => void;
+
+const RETRY_DELAY_MS = 5000;
 
 const PROTO_SCHEMA = `
 syntax = "proto3";
@@ -114,7 +124,9 @@ function decodeBase64ToUint8Array(input: unknown): Uint8Array | null {
 }
 
 class LiveGamesSocketManager {
-  private socket: Socket | null = null;
+  private events: EventSource | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private rawGames = new Map<string, LiveSocketGameRaw>();
   private status: LiveSocketStatus = "disconnected";
   private liveMatchesMap = new Map<string, Match>();
   private endedMatchesMap = new Map<string, Match>();
@@ -129,22 +141,9 @@ class LiveGamesSocketManager {
       const root = protobuf.parse(PROTO_SCHEMA).root;
       this.eventType = root.lookupType("bet720_protocol_buffers.Event");
     } catch (err) {
-      console.warn("[Live Socket] Protobuf schema initialization warning:", err);
+      console.warn("[Live Feed] Protobuf schema initialization warning:", err);
     }
     this.startClockTicker();
-    this.startAutoSyncTicker();
-  }
-
-  private autoSyncInterval: ReturnType<typeof setInterval> | null = null;
-
-  private startAutoSyncTicker() {
-    if (typeof window === "undefined" || this.autoSyncInterval) return;
-    this.autoSyncInterval = setInterval(() => {
-      if (this.socket && this.matchListeners.size > 0) {
-        // Continuous live background sync so odds are always fresh
-        this.requestRefresh();
-      }
-    }, 15000);
   }
 
   private startClockTicker() {
@@ -178,50 +177,40 @@ class LiveGamesSocketManager {
   }
 
   public init() {
-    if (this.socket || typeof window === "undefined") return;
+    if (this.events || typeof window === "undefined") return;
 
     this.updateStatus("connecting");
 
-    try {
-      // Connect to liveGamesBaseUrl using websocket transport
-      const socketUrl = API_CONFIG.liveGamesBaseUrl
-        .replace(/^wss:\/\//, "https://")
-        .replace(/^ws:\/\//, "http://");
+    const events = new EventSource(`${API_CONFIG.liveGamesBaseUrl.replace(/\/+$/, "")}/events`);
+    this.events = events;
 
-      this.socket = io(socketUrl, {
-        transports: ["websocket", "polling"],
-        reconnection: true,
-        reconnectionAttempts: 15,
-        reconnectionDelay: 2000,
-        timeout: 15000,
-      });
+    events.onopen = () => {
+      // Every connection starts with a full snapshot, so games that ended while disconnected go
+      this.liveMatchesMap.clear();
+      this.rawGames.clear();
+      this.updateStatus("connected");
+    };
 
-      this.socket.on("connect", () => {
-        this.updateStatus("connected");
-      });
-
-      this.socket.on("disconnect", () => {
-        this.updateStatus("disconnected");
-      });
-
-      this.socket.on("connect_error", (err) => {
-        console.warn("[Live Socket] Connection error:", err.message);
-        this.updateStatus("error");
-      });
-
-      // Handle 'buffers' live games feed
-      this.socket.on("buffers", (payload: unknown) => {
-        this.handleBuffers(payload);
-      });
-
-      // Handle 'expired-key' live games removal
-      this.socket.on("expired-key", (expiredId: unknown) => {
-        this.handleExpiredKey(expiredId);
-      });
-    } catch (err) {
-      console.warn("[Live Socket] Initialization error:", err);
+    events.onerror = () => {
+      console.warn("[Live Feed] Connection lost, reconnecting");
       this.updateStatus("error");
-    }
+      // The browser retries a dropped stream itself, but gives up after an HTTP error
+      if (events.readyState === EventSource.CLOSED) {
+        this.close();
+        this.retryTimer = setTimeout(() => this.init(), RETRY_DELAY_MS);
+      }
+    };
+
+    events.addEventListener("buffers", (message) => this.handleBuffers(message.data));
+    events.addEventListener("buffer-diffs", (message) => this.handleDiff(message.data));
+    events.addEventListener("expired-key", (message) => this.handleExpiredKey(message.data));
+  }
+
+  private close() {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.events?.close();
+    this.events = null;
   }
 
   private updateStatus(newStatus: LiveSocketStatus) {
@@ -255,16 +244,13 @@ class LiveGamesSocketManager {
             if (!raw || !raw.std) continue;
             // Ignore Esoccer if desired
             if (raw.inf && raw.inf.toLowerCase().includes("esoccer")) continue;
-            const existingMatch = this.liveMatchesMap.get(String(raw.std));
-            const adapted = adaptLiveGame(raw, existingMatch);
-            this.endedMatchesMap.delete(adapted.id);
-            this.liveMatchesMap.set(adapted.id, adapted);
+            this.storeGame(raw);
           }
 
           this.broadcastMatches();
           return;
         } catch (protoErr) {
-          console.warn("[Live Socket] Protobuf decode fallback:", protoErr);
+          console.warn("[Live Feed] Protobuf decode fallback:", protoErr);
         }
       }
 
@@ -285,16 +271,34 @@ class LiveGamesSocketManager {
 
       for (const raw of games) {
         if (!raw) continue;
-        const existingMatch = raw.std ? this.liveMatchesMap.get(String(raw.std)) : undefined;
-        const adapted = adaptLiveGame(raw, existingMatch);
-        this.endedMatchesMap.delete(adapted.id);
-        this.liveMatchesMap.set(adapted.id, adapted);
+        this.storeGame(raw);
       }
 
       this.broadcastMatches();
     } catch (err) {
-      console.warn("[Live Socket] Error parsing buffer payload:", err);
+      console.warn("[Live Feed] Error parsing buffer payload:", err);
     }
+  }
+
+  private handleDiff(payload: string) {
+    try {
+      const diff = JSON.parse(payload) as LiveGameDiff;
+      const raw = this.rawGames.get(String(diff.std ?? ""));
+      if (!raw) return;
+
+      this.storeGame(applyLiveDiff(raw, diff));
+      this.broadcastMatches();
+    } catch (err) {
+      console.warn("[Live Feed] Error parsing diff payload:", err);
+    }
+  }
+
+  private storeGame(raw: LiveSocketGameRaw) {
+    const existingMatch = this.liveMatchesMap.get(String(raw.std));
+    const adapted = adaptLiveGame(raw, existingMatch);
+    this.rawGames.set(adapted.id, raw);
+    this.endedMatchesMap.delete(adapted.id);
+    this.liveMatchesMap.set(adapted.id, adapted);
   }
 
   private archiveEndedMatch(cleanId: string) {
@@ -310,6 +314,7 @@ class LiveGamesSocketManager {
       });
     }
     this.liveMatchesMap.delete(cleanId);
+    this.rawGames.delete(cleanId);
   }
 
   private handleExpiredKey(expiredId: unknown) {
@@ -346,9 +351,7 @@ class LiveGamesSocketManager {
     // Immediately emit current cached live matches
     listener(Array.from(this.liveMatchesMap.values()));
 
-    if (!this.socket) {
-      this.init();
-    }
+    this.init();
 
     return () => {
       this.matchListeners.delete(listener);
@@ -364,18 +367,8 @@ class LiveGamesSocketManager {
   }
 
   public async requestRefresh(): Promise<Match[]> {
-    if (!this.socket) {
-      this.init();
-    } else {
-      try {
-        // Disconnecting and reconnecting forces the bookmaker socket server to dump fresh buffers with latest odds immediately
-        this.socket.disconnect();
-        this.socket.connect();
-      } catch (err) {
-        console.warn("[Live Socket] Refresh connection error:", err);
-      }
-      this.broadcastMatches();
-    }
+    this.close();
+    this.init();
     return Array.from(this.liveMatchesMap.values());
   }
 
