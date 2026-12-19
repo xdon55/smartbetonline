@@ -46,7 +46,7 @@ export interface CountryWithLeagues {
 export interface SmartBetUser {
   AccountId?: string | number;
   UserId: string;
-  Balance: number;
+  Balance?: number;
   BonusBalance?: number;
   PhoneNumber: string;
   UserName?: string;
@@ -398,7 +398,12 @@ async function fetchJson<T>(
         errMsg = data || errMsg;
       } else if (data && typeof data === "object") {
         const obj = data as Record<string, unknown>;
-        errMsg = (obj["message"] || obj["error"] || obj["Message"] || errMsg) as string;
+        const errors = Array.isArray(obj["errors"]) ? obj["errors"] : [];
+        errMsg = (obj["message"] ||
+          obj["error"] ||
+          obj["Message"] ||
+          errors[0] ||
+          errMsg) as string;
       }
       throw new ApiError(errMsg, response.status, data);
     }
@@ -443,15 +448,15 @@ export const smartBetApi = {
 
   // ── 2. Authentication ─────────────────────────────────────────────────────
   async login(username: string, password: string, rememberMe = true): Promise<SmartBetUser> {
-    const res = await fetchJson<SmartBetUser>(
-      buildUrl(API_CONFIG.backendUrl, "/api/Account/Login"),
-      {
-        method: "POST",
-        body: JSON.stringify({ username, password, rememberMe }),
-      },
-    );
-    if (res?.SessionId) setSmartBetSession(res.SessionId);
-    return res;
+    await fetchJson(buildUrl(API_CONFIG.backendUrl, "/api/Account/Login"), {
+      method: "POST",
+      body: JSON.stringify({ username, password, rememberMe }),
+    });
+
+    // the sign-in answer has no phone number or role; the session check has both
+    const user = await this.checkLogin();
+    if (!user) throw new ApiError("This account is not enabled for online betting.", 403);
+    return user;
   },
 
   async logOff(): Promise<void> {
@@ -476,7 +481,14 @@ export const smartBetApi = {
       const url = strict401
         ? buildUrl(API_CONFIG.backendUrl, "/api/Account/CheckLogin?strict401=true")
         : buildUrl(API_CONFIG.backendUrl, "/api/Account/CheckLogin");
-      return await fetchJson<SmartBetUser>(url);
+      const session = await fetchJson<{
+        authenticated: boolean;
+        user: { id: string; username: string; email: string | null; phone: string | null } | null;
+      } | null>(url);
+      if (!session?.authenticated || !session.user) return null;
+
+      const { id, username, email, phone } = session.user;
+      return { UserId: id, UserName: username, Email: email ?? "", PhoneNumber: phone ?? "" };
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 204)) {
         return null;

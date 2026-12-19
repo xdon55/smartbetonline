@@ -79,34 +79,8 @@ function AuthPage() {
     const password = (form.elements.namedItem("login-pass") as HTMLInputElement).value;
 
     try {
-      const emailToTry = loginIdentifier.includes("@")
-        ? loginIdentifier
-        : `${loginIdentifier.replace(/\s+/g, "")}@smartbet.ug`;
-
-      // 1. Authenticate with SmartBet Online API
-      let smartBetSuccess = false;
-      try {
-        const user = await smartBetApi.login(loginIdentifier, password, true);
-        if (user) {
-          smartBetSuccess = true;
-          localStorage.setItem("smartbet_active_user", JSON.stringify(user));
-        }
-      } catch (apiErr) {
-        console.warn("[Auth] SmartBet API login notice:", apiErr);
-      }
-
-      // Fallback local session if the network is in mock mode
-      if (!smartBetSuccess) {
-        localStorage.setItem(
-          "smartbet_active_user",
-          JSON.stringify({
-            UserId: `usr-${loginIdentifier.toLowerCase()}`,
-            UserName: loginIdentifier,
-            Email: emailToTry,
-            Balance: 50000,
-          }),
-        );
-      }
+      const user = await smartBetApi.login(loginIdentifier, password, true);
+      localStorage.setItem("smartbet_active_user", JSON.stringify(user));
 
       window.dispatchEvent(new Event("smartbet:auth-changed"));
       toast.success("Welcome back to SMARTBET!");
@@ -140,51 +114,19 @@ function AuthPage() {
     setRegData({ phone, email, userName, pass: password });
 
     try {
-      // Call SmartBet Online Register API
-      let requiresOtp = false;
-      let registeredUser: Record<string, unknown> | null = null;
-      try {
-        const res = await smartBetApi.register({
-          email,
-          phoneNumber: phone,
-          userName,
-          NIN: nin,
-          dob,
-          FirstName: firstName,
-          SurName: surName,
-          PromoCode: promo,
-        });
-        registeredUser = res as unknown as Record<string, unknown>;
-
-        if (res.otpExpiry || res.message?.toLowerCase().includes("otp")) {
-          requiresOtp = true;
-        }
-      } catch (apiErr) {
-        console.warn("[Auth] Register API notice:", apiErr);
-      }
-
-      // Store local user cache using the canonical user identifier
-      localStorage.setItem(
-        "smartbet_active_user",
-        JSON.stringify({
-          UserId:
-            (registeredUser?.["UserId"] as string | undefined) ||
-            (userName ? `usr-${userName.toLowerCase()}` : `usr-${phone}`),
-          UserName: (registeredUser?.["UserName"] as string | undefined) || userName,
-          Email: email,
-          PhoneNumber: (registeredUser?.["PhoneNumber"] as string | undefined) || phone,
-          Balance: (registeredUser?.["Balance"] as number | undefined) ?? 0,
-        }),
-      );
-      window.dispatchEvent(new Event("smartbet:auth-changed"));
-
-      if (requiresOtp) {
-        setRegStep("otp");
-        toast.info(`Verification code sent to ${phone}`);
-      } else {
-        setRegStep("success");
-        toast.success("Account created successfully!");
-      }
+      // the account has no password yet; the code sent by SMS sets the one entered here
+      await smartBetApi.register({
+        email,
+        phoneNumber: phone,
+        userName,
+        NIN: nin,
+        dob,
+        FirstName: firstName,
+        SurName: surName,
+        PromoCode: promo,
+      });
+      setRegStep("otp");
+      toast.info(`Verification code sent to ${phone}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Registration failed");
     } finally {

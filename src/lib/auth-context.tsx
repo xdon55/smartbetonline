@@ -70,10 +70,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshAuth = useCallback(async () => {
     const epoch = ++authEpochRef.current;
     let nextUser: AuthUser | null = null;
+    let answered = false;
 
     // 1. Authoritative check with SmartBet Online API (GET /api/Account/CheckLogin)
     try {
       const remote = await smartBetApi.checkLogin();
+      answered = true;
       if (authEpochRef.current !== epoch) return;
       if (remote && typeof remote === "object") {
         const mapped = mapRemoteUser(remote as unknown as Record<string, unknown>);
@@ -90,8 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Network/timeout fallback only
     }
 
-    // 2. Fall back to smartbet_active_user cache (populated by auth.tsx login/register)
-    if (!nextUser) {
+    // 2. Use the cached user only when the backend could not be asked
+    if (!nextUser && !answered) {
       try {
         const stored = localStorage.getItem("smartbet_active_user");
         if (stored) {
@@ -103,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     if (authEpochRef.current !== epoch) return;
+    if (answered && !nextUser) clearClientAuthStorage();
     setUser(nextUser);
     setLoading(false);
   }, []);
