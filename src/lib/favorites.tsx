@@ -3,8 +3,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Global Favorites context (My Favorites) for logged-in users.
  * Allows authenticated users to pin/unpin matches and leagues to a personal
- * "My Favorites" collection, persisted across server proxy (/api/Online/Favorites),
- * Supabase platform_config (when configured), and per-user localStorage cache.
+ * "My Favorites" collection, persisted across server proxy (/api/Online/Favorites)
+ * and per-user localStorage cache.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import {
@@ -27,7 +27,6 @@ import {
   type FavoriteMatchRecord,
   type UserFavoritesPayload,
 } from "@/lib/api-smartbet";
-import { fetchUserFavorites, saveUserFavorites } from "@/lib/supabase-sportsbook";
 
 export type { FavoriteMatchRecord, FavoriteLeagueRecord, UserFavoritesPayload };
 
@@ -136,12 +135,9 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       setFavoriteLeagues([]);
     }
 
-    // 2. Sync with backend proxy & optional Supabase
+    // 2. Sync with backend proxy
     void (async () => {
-      const [apiRes, supaRes] = await Promise.allSettled([
-        smartBetApi.getFavorites(activeUserId),
-        fetchUserFavorites(activeUserId),
-      ]);
+      const [apiRes] = await Promise.allSettled([smartBetApi.getFavorites(activeUserId)]);
 
       if (cancelled) return;
 
@@ -156,14 +152,6 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      if (supaRes.status === "fulfilled" && supaRes.value) {
-        candidates.push({
-          matches: (supaRes.value.matches as FavoriteMatchRecord[]) || [],
-          leagues: (supaRes.value.leagues as FavoriteLeagueRecord[]) || [],
-          updatedAt: supaRes.value.updatedAt || new Date(0).toISOString(),
-        });
-      }
-
       if (candidates.length > 0) {
         candidates.sort((a, b) => parseTimestamp(b.updatedAt) - parseTimestamp(a.updatedAt));
         const winner = candidates[0]!;
@@ -171,7 +159,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
         setFavoriteLeagues(winner.leagues);
         writeLocalFavorites(activeUserId, winner);
 
-        // Backfill server proxy if local/Supabase had newer data
+        // Backfill server proxy if local had newer data
         if (
           winner.matches.length > 0 ||
           winner.leagues.length > 0 ||
@@ -201,7 +189,6 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       setFavoriteLeagues(nextLeagues);
       writeLocalFavorites(activeUserId, payload);
       void smartBetApi.saveFavorites(payload, activeUserId).catch(() => {});
-      void saveUserFavorites(activeUserId, payload).catch(() => {});
     },
     [activeUserId],
   );

@@ -3,26 +3,18 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Global reactive Wallet & Online Account Context.
  *
- * Keeps wallet balance, bonus wallet, official statements, and ledger
- * transactions synchronized across SiteHeader, AccountMenu, BetSlip, Deposit,
+ * Keeps wallet balance, bonus wallet, and official statements synchronized across SiteHeader, AccountMenu, BetSlip, Deposit,
  * Withdraw, and Transactions views without page reloads.
  *
  * Integrates with SmartBet Online API routes:
  * - GET /api/Online/UserInfo
  * - GET /api/Account/Bonuses
  * - GET /api/Statement/User?userid=...
- * - Internal PostgreSQL / Supabase ledger fallback
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import {
-  getWalletBalance,
-  getWalletTransactions,
-  type WalletTransaction,
-} from "@/modules/wallet/wallet.functions";
 import { useAuth } from "@/hooks/use-auth";
 import { smartBetApi, type BonusesResponse, type StatementRow } from "@/lib/api-smartbet";
-import { supabase } from "@/integrations/supabase/client";
 
 export type WalletContextValue = {
   balance: number | null;
@@ -30,18 +22,12 @@ export type WalletContextValue = {
   accountId: string | null;
   userId: string | null;
   phoneNumber: string | null;
-  transactions: WalletTransaction[];
   statement: StatementRow[];
   bonuses: BonusesResponse | null;
   loading: boolean;
   refresh: () => Promise<void>;
   syncBalance: (newBalance: number) => void;
 };
-
-const isSupabaseConfigured =
-  typeof import.meta !== "undefined" &&
-  Boolean(import.meta.env?.VITE_SUPABASE_URL) &&
-  Boolean(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 const WalletContext = createContext<WalletContextValue | null>(null);
 
@@ -52,7 +38,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [accountId, setAccountId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [phoneNumber, setPhoneNumber] = useState<string | null>(null);
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [statement, setStatement] = useState<StatementRow[]>([]);
   const [bonuses, setBonuses] = useState<BonusesResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,7 +51,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       setAccountId(null);
       setUserId(null);
       setPhoneNumber(null);
-      setTransactions([]);
       setStatement([]);
       setBonuses(null);
       setLoading(false);
@@ -129,58 +113,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // 3. Also load Supabase internal ledger transactions only if Supabase is configured
-      if (isSupabaseConfigured && user) {
-        let bal: number | null = null;
-        let txs: WalletTransaction[] = [];
-
-        try {
-          bal = await getWalletBalance();
-          txs = await (
-            getWalletTransactions as unknown as (args: {
-              data?: { cursor?: string; limit?: number };
-            }) => Promise<WalletTransaction[]>
-          )({ data: {} });
-        } catch {
-          try {
-            const { data: dbTxs } = await supabase
-              .from("transactions")
-              .select("*")
-              .eq("user_id", user.id)
-              .order("created_at", { ascending: false })
-              .limit(50);
-
-            if (dbTxs && dbTxs.length > 0) {
-              txs = dbTxs.map((row) => ({
-                id: row.id,
-                type: row.type,
-                status: row.status,
-                direction: row.direction,
-                amount: Number(row.amount),
-                currency: row.currency,
-                reference: row.reference,
-                metadata: (row.metadata || {}) as Record<string, string | number | boolean | null>,
-                created_at: row.created_at,
-              }));
-
-              let computed = 0;
-              for (const t of txs) {
-                if (t.direction === "credit") computed += t.amount;
-                else if (t.direction === "debit") computed -= t.amount;
-              }
-              bal = Math.max(0, computed);
-            }
-          } catch {
-            // Supabase table unavailable
-          }
-        }
-
-        if (!resolvedRemoteBalance && bal !== null) {
-          setBalance(bal);
-        }
-        setTransactions(txs);
-      }
-
       if (!resolvedRemoteBalance) {
         try {
           const storedUser = localStorage.getItem("smartbet_active_user");
@@ -233,7 +165,6 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         accountId,
         userId,
         phoneNumber,
-        transactions,
         statement,
         bonuses,
         loading,

@@ -9,6 +9,6 @@
 import { useAuthContext } from "@/lib/auth-context";
 
 export function useAuth() {
-  const { user, profile, loading, signOut, isAuthenticated, refreshAuth } = useAuthContext();
-  return { user, profile, loading, signOut, isAuthenticated, refreshAuth };
+  const { user, loading, signOut, isAuthenticated, refreshAuth } = useAuthContext();
+  return { user, loading, signOut, isAuthenticated, refreshAuth };
 }

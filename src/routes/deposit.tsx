@@ -5,7 +5,6 @@
  * - Mobile Money Deposit (POST /api/Online/MobileMoneyDepositRequest)
  * - Real-time USSD Payment Status Polling (GET /api/Online/DepositStatus/{code})
  * - Shop Deposit Voucher Redemption (POST /api/Online/redeem)
- * - Optional Supabase ledger synchronization when configured
  */
 import { useEffect, useState } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
@@ -28,9 +27,7 @@ import { Button } from "@/components/ui/button";
 import { formatUgx } from "@/lib/betting-data";
 import { useWallet } from "@/hooks/use-wallet";
 import { useAuth } from "@/hooks/use-auth";
-import { internalDeposit } from "@/modules/wallet/wallet.functions";
 import { ApiError, formatSmartBetPhone, smartBetApi } from "@/lib/api-smartbet";
-import { recordWalletTransaction } from "@/lib/supabase-sportsbook";
 import { usePaymentPoller } from "@/hooks/use-payment-poller";
 import { useResponsibleGaming } from "@/lib/responsible-gaming-context";
 
@@ -52,11 +49,6 @@ export const Route = createFileRoute("/deposit")({
   }),
   component: DepositPage,
 });
-
-const isSupabaseConfigured =
-  typeof import.meta !== "undefined" &&
-  Boolean(import.meta.env?.VITE_SUPABASE_URL) &&
-  Boolean(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 const methods = [
   {
@@ -86,7 +78,7 @@ const quickAmounts = [2000, 5000, 10000, 20000, 50000, 100000];
 
 function DepositPage() {
   const router = useRouter();
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const { balance, bonusBalance, phoneNumber, loading, refresh, syncBalance } = useWallet();
   const {
     isExcluded,
@@ -125,22 +117,6 @@ function DepositPage() {
   const poller = usePaymentPoller(async (creditedAmount, newBal) => {
     if (typeof newBal === "number") {
       syncBalance(newBal);
-    }
-    if (isSupabaseConfigured && isAuthenticated && user?.id) {
-      try {
-        await (
-          internalDeposit as unknown as (args: {
-            data: { amount: number; reference?: string };
-          }) => Promise<{ transactionId: string }>
-        )({
-          data: {
-            amount: creditedAmount,
-            reference: `${method.toUpperCase()}:${poller.code || "DEPOSIT"}`,
-          },
-        });
-      } catch {
-        // Non-fatal optional Supabase sync
-      }
     }
     recordLocalDeposit(creditedAmount);
     await refresh();
@@ -188,21 +164,6 @@ function DepositPage() {
       recordLocalDeposit(credited);
       syncBalance(updatedBal);
       await refresh();
-
-      if (isSupabaseConfigured && user?.id) {
-        try {
-          await recordWalletTransaction({
-            userId: user.id,
-            type: "deposit",
-            direction: "credit",
-            amount: credited,
-            reference: `VOUCHER:${cleanCode}`,
-            metadata: { method: "voucher", code: cleanCode, status: "completed" },
-          });
-        } catch (logErr) {
-          console.warn("[Voucher] Supabase log notice:", logErr);
-        }
-      }
 
       setVoucherResult({
         code: res?.code || cleanCode,
@@ -265,21 +226,6 @@ function DepositPage() {
       );
       const code =
         res.code || res.transactionCode || `DEP-${Date.now().toString(36).toUpperCase()}`;
-
-      if (isSupabaseConfigured && user?.id) {
-        try {
-          await recordWalletTransaction({
-            userId: user.id,
-            type: "deposit",
-            direction: "credit",
-            amount,
-            reference: code,
-            metadata: { phone: formattedPhone, method, promoCode, status: "pending" },
-          });
-        } catch (txErr) {
-          console.warn("[Deposit] Supabase transaction record notice:", txErr);
-        }
-      }
 
       poller.startPolling(code, amount, formattedPhone, method);
     } catch (err) {

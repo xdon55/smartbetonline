@@ -5,13 +5,11 @@
  *
  * Automatically monitors payment verification status via:
  *   GET /api/Online/DepositStatus/{code}
- * Tracks telecom USSD timeout countdown (90s window), live balance updates,
- * and optional Supabase ledger updates when configured.
+ * Tracks telecom USSD timeout countdown (90s window) and live balance updates.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { smartBetApi, type DepositStatusResponse } from "@/lib/api-smartbet";
-import { updateTransactionStatus } from "@/lib/supabase-sportsbook";
 
 export type PollerStatus = "idle" | "prompt_sent" | "polling" | "success" | "expired" | "failed";
 
@@ -29,11 +27,6 @@ export interface PollerState {
 
 const POLLING_INTERVAL_MS = 2500;
 const INITIAL_COUNTDOWN_SECONDS = 90;
-
-const isSupabaseConfigured =
-  typeof import.meta !== "undefined" &&
-  Boolean(import.meta.env?.VITE_SUPABASE_URL) &&
-  Boolean(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 export function usePaymentPoller(onSuccess?: (amount: number, balance?: number) => void) {
   const [state, setState] = useState<PollerState>({
@@ -104,14 +97,6 @@ export function usePaymentPoller(onSuccess?: (amount: number, balance?: number) 
             newBalance: remoteBalance ?? null,
           }));
 
-          if (isSupabaseConfigured) {
-            updateTransactionStatus(code, "completed", {
-              verifiedAt: new Date().toISOString(),
-              status: "SUCCESSFUL",
-              finalBalance: remoteBalance,
-            }).catch(console.warn);
-          }
-
           if (onSuccessRef.current) {
             onSuccessRef.current(res.amount || currentAmount, remoteBalance);
           }
@@ -130,13 +115,6 @@ export function usePaymentPoller(onSuccess?: (amount: number, balance?: number) 
             checking: false,
             errorMessage: "USSD payment was declined or cancelled on the phone.",
           }));
-
-          if (isSupabaseConfigured) {
-            updateTransactionStatus(code, "failed", {
-              failedAt: new Date().toISOString(),
-              status: remoteStatus,
-            }).catch(console.warn);
-          }
           return;
         }
 
