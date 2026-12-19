@@ -5,7 +5,6 @@
  * - Mobile Money Withdrawal Request (POST /api/Online/WithdrawRequest)
  * - Two-factor SMS OTP Challenge & Confirmation (POST /api/Online/ConfirmWithdrawAlt + GET /api/Account/GetOTP resend)
  * - Retail OTC branch cashout code generation (POST /api/Online/WithdrawAtBranch)
- * - Optional Supabase ledger accounting when configured
  */
 import { useState, useEffect } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
@@ -26,9 +25,7 @@ import { Button } from "@/components/ui/button";
 import { formatUgx } from "@/lib/betting-data";
 import { useWallet } from "@/hooks/use-wallet";
 import { useAuth } from "@/hooks/use-auth";
-import { internalWithdraw } from "@/modules/wallet/wallet.functions";
 import { ApiError, formatSmartBetPhone, smartBetApi } from "@/lib/api-smartbet";
-import { recordWalletTransaction } from "@/lib/supabase-sportsbook";
 
 export const Route = createFileRoute("/withdraw")({
   head: () => ({
@@ -45,11 +42,6 @@ export const Route = createFileRoute("/withdraw")({
   }),
   component: WithdrawPage,
 });
-
-const isSupabaseConfigured =
-  typeof import.meta !== "undefined" &&
-  Boolean(import.meta.env?.VITE_SUPABASE_URL) &&
-  Boolean(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 const methods = [
   {
@@ -79,7 +71,7 @@ const quickWithdrawAmounts = [5000, 10000, 20000, 50000, 100000];
 
 function WithdrawPage() {
   const router = useRouter();
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const { balance, phoneNumber, loading, refresh, syncBalance } = useWallet();
 
   const [method, setMethod] = useState("mtn");
@@ -132,35 +124,6 @@ function WithdrawPage() {
     return () => clearInterval(interval);
   }, [otpChallenge, otpTimer]);
 
-  async function recordDebitInLedgers(
-    txAmount: number,
-    reference: string,
-    meta: Record<string, unknown>,
-  ) {
-    if (!isSupabaseConfigured || !isAuthenticated || !user?.id) return;
-    try {
-      await (
-        internalWithdraw as unknown as (args: {
-          data: { amount: number; reference?: string };
-        }) => Promise<{ transactionId: string }>
-      )({ data: { amount: txAmount, reference } });
-    } catch {
-      // Safe if offline
-    }
-    try {
-      await recordWalletTransaction({
-        userId: user.id,
-        type: "withdrawal",
-        direction: "debit",
-        amount: txAmount,
-        reference,
-        metadata: meta,
-      });
-    } catch (err) {
-      console.warn("[Withdrawal] Supabase sync notice:", err);
-    }
-  }
-
   async function handleResendOtp() {
     if (!otpChallenge || otpTimer > 0 || resendingOtp) return;
     setErrorMessage(null);
@@ -208,14 +171,6 @@ function WithdrawPage() {
       if (typeof updatedBal === "number") {
         syncBalance(updatedBal);
       }
-
-      await recordDebitInLedgers(amount, `${method.toUpperCase()}:${otpChallenge.targetPhone}`, {
-        phone: otpChallenge.targetPhone,
-        method,
-        challengeId: otpChallenge.challengeId,
-        transactionId: txId,
-        status: remoteStatus || "SUCCESSFUL",
-      });
 
       await refresh();
       setCompletedPayout({
@@ -281,12 +236,6 @@ function WithdrawPage() {
           syncBalance(updatedBal);
         }
 
-        await recordDebitInLedgers(amount, code, {
-          method: "branch",
-          branchCode: code,
-          type: "voucher",
-        });
-
         await refresh();
         setBranchVoucher({
           code,
@@ -337,13 +286,6 @@ function WithdrawPage() {
       if (typeof updatedBal === "number") {
         syncBalance(updatedBal);
       }
-
-      await recordDebitInLedgers(amount, `${method.toUpperCase()}:${formattedPhone}`, {
-        phone: formattedPhone,
-        method,
-        requestId,
-        status: remoteStatus || "SUCCESSFUL",
-      });
 
       await refresh();
       setCompletedPayout({

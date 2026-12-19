@@ -17,8 +17,8 @@ import {
 import { useBetSlip } from "@/lib/betslip";
 import { BetSlip } from "@/components/bet-slip";
 import { useFavorites } from "@/lib/favorites";
-import { usePrematchGames, getCachedMatchById } from "@/hooks/use-prematch-games";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useNormalMatches, getCachedMatchById } from "@/hooks/use-normal-matches";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 import {
   Accordion,
@@ -132,16 +132,16 @@ function MatchDetail() {
     }
   };
 
-  const { matches: prematchMatches, loading: loadingPrematch } = usePrematchGames();
-  const { matches: liveMatches, loading: loadingLive } = useLiveGames();
+  const { matches: normalMatches, loading: loadingNormal } = useNormalMatches();
+  const { matches: liveMatches, loading: loadingLive } = useLiveMatches();
 
-  // Find match in live feed first (so live scores/clock take priority), then prematch or local fallback
+  // Find match in live feed first (so live scores/clock take priority), then normal or local fallback
   const match: Match | undefined =
     liveMatches.find((m) => m.id === matchId) ||
-    prematchMatches.find((m) => m.id === matchId) ||
+    normalMatches.find((m) => m.id === matchId) ||
     fallbackMatches.find((m) => m.id === matchId);
 
-  const isLoading = (loadingPrematch || loadingLive) && !match;
+  const isLoading = (loadingNormal || loadingLive) && !match;
 
   if (isLoading) {
     return (

@@ -1,13 +1,13 @@
 /**
  * routes/live.tsx — LIVE betting page.
- * Streams real-time in-play fixtures via Socket.IO (wss://socket.smbet.net)
- * with automatic fallback to HTTP games feed polling.
+ * Streams real-time in-play fixtures via the live event stream (https://live.smbet.net/events)
+ * with automatic fallback to HTTP matches feed polling.
  */
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { MatchCard } from "@/components/match-card";
 import { BetSlip } from "@/components/bet-slip";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 import { RotateCw, Loader2, Check } from "lucide-react";
 
@@ -32,7 +32,7 @@ export const Route = createFileRoute("/live")({
 
 function LivePage() {
   const { isKioskLayout } = useKiosk();
-  const { matches: live, status, loading, refresh } = useLiveGames();
+  const { matches: live, status, loading, refresh } = useLiveMatches();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
 
@@ -72,7 +72,9 @@ function LivePage() {
                   <Check className="h-3 w-3" /> Updated
                 </span>
               )}
-              <span className="text-xs font-mono tabular-nums opacity-70">{live.length} GAMES</span>
+              <span className="text-xs font-mono tabular-nums opacity-70">
+                {live.length} MATCHES
+              </span>
               <button
                 type="button"
                 onClick={handleRefresh}
@@ -104,7 +106,7 @@ function LivePage() {
             </div>
           ) : live.length === 0 ? (
             <div className="p-8 text-center text-sm text-muted-foreground">
-              No in-play games active right now. Check back shortly!
+              No in-play matches active right now. Check back shortly!
             </div>
           ) : (
             live.map((m) => <MatchCard key={m.id} match={m} />)

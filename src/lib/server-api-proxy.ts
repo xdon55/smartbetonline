@@ -1,65 +1,14 @@
 /**
  * server-api-proxy.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Server-side API proxy running inside server.ts for SmartBet Online.
+ * Server-side API routes running inside server.ts for SmartBet Online.
  *
- * Forwards client requests to https://online.smartbet.ug/ with credentials/cookies
- * to avoid browser cross-origin CORS limitations. If the target server returns 404
- * (or during backend maintenance), provides resilient fallback conforming to the
- * official SmartBet API contract.
+ * Favorites, responsible gaming and the kiosk PIN are answered here. Everything
+ * else goes to the SmartBet backend (see backend-forward.ts), after the player's
+ * own limits have been checked.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-
-export interface ProxySessionUser {
-  AccountId: string;
-  UserId: string;
-  UserName: string;
-  PhoneNumber: string;
-  Email?: string;
-  Balance: number;
-  BonusBalance: number;
-  NIN?: string;
-}
-
-// In-memory server session store (keyed by session cookie or phone number)
-const serverUsers = new Map<string, ProxySessionUser>([
-  [
-    "demo_user",
-    {
-      AccountId: "SB-88204",
-      UserId: "usr-demo-001",
-      UserName: "demo_user",
-      PhoneNumber: "256700000000",
-      Email: "demo@smartbet.ug",
-      Balance: 125000,
-      BonusBalance: 15000,
-      NIN: "CM90012345ABCD",
-    },
-  ],
-]);
-
-export interface ServerTicketLeg {
-  id?: string;
-  matchId?: string | number;
-  match?: string;
-  market?: string;
-  pick?: string;
-  odds?: number;
-  betCategory?: string;
-  betOption?: string;
-  odd?: number;
-}
-
-export interface ServerTicket {
-  ReceiptId: string;
-  BookingCode: string;
-  Stake: number;
-  Odds: number;
-  Payout: number;
-  Status: string;
-  Date: string;
-  selections: ServerTicketLeg[];
-}
+import { forwardToBackend } from "./backend-forward";
 
 export interface FavoriteMatchRecord {
   matchId: string;
@@ -86,15 +35,7 @@ export interface ServerFavoritesPayload {
   updatedAt: string;
 }
 
-const userSessions = new Map<string, ProxySessionUser>();
 const userFavoritesStore = new Map<string, ServerFavoritesPayload>();
-const depositTransactions = new Map<
-  string,
-  { code: string; amount: number; phone: string; status: string; createdAt: string }
->();
-
-const serverTicketsStore = new Map<string, ServerTicket[]>();
-
 export type SelfExclusionDuration = "24h" | "7d" | "30d" | "6m" | "1y" | "5y" | "permanent";
 
 export type LimitFieldKey =
@@ -273,105 +214,77 @@ function parsePositiveLimit(raw: unknown): number | null {
   return Math.round(n);
 }
 
-function resolveAuthenticatedRgKey(
-  currentUser: ProxySessionUser | null,
-  headerUserId: string,
-): string | null {
-  const rawId = currentUser?.UserId || currentUser?.UserName || headerUserId;
-  const trimmed = rawId ? rawId.trim().toLowerCase() : "";
-  return trimmed ? `rg:${trimmed}` : null;
+function resolveAuthenticatedRgKey(userId: string): string | null {
+  return userId ? `rg:${userId.toLowerCase()}` : null;
 }
 
-const defaultDemoTickets: ServerTicket[] = [
-  {
-    ReceiptId: "9182931",
-    BookingCode: "SB-9182",
-    Stake: 5000,
-    Odds: 3.45,
-    Payout: 17250,
-    Status: "Open",
-    Date: new Date(Date.now() - 3600000).toISOString(),
-    selections: [
-      {
-        id: "leg-1",
-        matchId: "141029661",
-        match: "Vietnam v Chinese Taipei",
-        market: "1X2",
-        pick: "1",
-        odds: 1.11,
-      },
-      {
-        id: "leg-2",
-        matchId: "141025003",
-        match: "North Macedonia U19 v Northern Ireland U19",
-        market: "1X2",
-        pick: "X",
-        odds: 3.1,
-      },
-    ],
-  },
-  {
-    ReceiptId: "8741290",
-    BookingCode: "SB-8741",
-    Stake: 2000,
-    Odds: 4.85,
-    Payout: 9700,
-    Status: "Won",
-    Date: new Date(Date.now() - 86400000).toISOString(),
-    selections: [
-      {
-        id: "leg-3",
-        matchId: "141028150",
-        match: "Al Qanater v El Obour SC",
-        market: "Both teams to score",
-        pick: "Yes",
-        odds: 1.85,
-      },
-    ],
-  },
-  {
-    ReceiptId: "7492014",
-    BookingCode: "SB7HQ21",
-    Stake: 5000,
-    Odds: 3.15,
-    Payout: 15750,
-    Status: "Open",
-    Date: new Date(Date.now() - 1800000).toISOString(),
-    selections: [
-      {
-        id: "leg-4",
-        matchId: "141029661",
-        match: "Vietnam v Chinese Taipei",
-        market: "1X2",
-        pick: "1",
-        odds: 1.5,
-      },
-      {
-        id: "leg-5",
-        matchId: "141028150",
-        match: "Al Qanater v El Obour SC",
-        market: "Double chance",
-        pick: "1X",
-        odds: 2.1,
-      },
-    ],
-  },
-];
+type LimitRefusal = { error: string; code: string };
 
-const globalTicketsList: ServerTicket[] = [...defaultDemoTickets];
+function checkDepositLimits(
+  rec: ServerResponsibleGamingRecord,
+  amount: number,
+): LimitRefusal | null {
+  if (rec.selfExclusion?.active) {
+    return { error: formatActiveExclusionMessage(rec.selfExclusion), code: "SELF_EXCLUDED" };
+  }
 
-function getUserTickets(sessionId: string): ServerTicket[] {
-  const sessionList = serverTicketsStore.get(sessionId) || [];
-  const map = new Map<string, ServerTicket>();
-  for (const t of sessionList) {
-    map.set(t.ReceiptId, t);
+  const usage = computeRgUsage(rec);
+  const periods = [
+    {
+      name: "Daily",
+      period: "daily",
+      limit: rec.limits.dailyDepositLimit,
+      used: usage.dailyDeposited,
+    },
+    {
+      name: "Weekly",
+      period: "weekly",
+      limit: rec.limits.weeklyDepositLimit,
+      used: usage.weeklyDeposited,
+    },
+    {
+      name: "Monthly",
+      period: "monthly",
+      limit: rec.limits.monthlyDepositLimit,
+      used: usage.monthlyDeposited,
+    },
+  ];
+
+  for (const { name, period, limit, used } of periods) {
+    if (limit === null || used + amount <= limit) continue;
+    const remaining = Math.max(0, limit - used);
+    return {
+      error: `${name} deposit limit exceeded. Remaining ${period} allowance: UGX ${remaining.toLocaleString()}.`,
+      code: "DEPOSIT_LIMIT_EXCEEDED",
+    };
   }
-  for (const t of globalTicketsList) {
-    if (!map.has(t.ReceiptId)) {
-      map.set(t.ReceiptId, t);
-    }
+
+  return null;
+}
+
+function checkStakeLimits(rec: ServerResponsibleGamingRecord, stake: number): LimitRefusal | null {
+  if (rec.selfExclusion?.active) {
+    return { error: formatActiveExclusionMessage(rec.selfExclusion), code: "SELF_EXCLUDED" };
   }
-  return Array.from(map.values());
+
+  const { maxSingleStake, dailyLossLimit } = rec.limits;
+  if (maxSingleStake !== null && stake > maxSingleStake) {
+    return {
+      error: `Stake exceeds your personal single-bet limit of UGX ${maxSingleStake.toLocaleString()}.`,
+      code: "STAKE_LIMIT_EXCEEDED",
+    };
+  }
+
+  const staked = computeRgUsage(rec).dailyStaked;
+  if (dailyLossLimit !== null && staked + stake > dailyLossLimit) {
+    const remaining = Math.max(0, dailyLossLimit - staked);
+    return {
+      error: `Daily stake/loss limit reached. Remaining daily wagering budget: UGX ${remaining.toLocaleString()}.`,
+      code: "DAILY_LOSS_LIMIT_EXCEEDED",
+    };
+  }
+
+  return null;
 }
 
 function jsonResponse(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -386,17 +299,6 @@ function jsonResponse(data: unknown, status = 200, headers: Record<string, strin
       ...headers,
     },
   });
-}
-
-function parseCookies(header: string | null): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!header) return result;
-  const parts = header.split(";");
-  for (const part of parts) {
-    const [k, v] = part.trim().split("=");
-    if (k && v) result[k] = decodeURIComponent(v);
-  }
-  return result;
 }
 
 function sanitizeFavoritesPayload(input: Record<string, unknown> | null): ServerFavoritesPayload {
@@ -474,8 +376,6 @@ export async function handleApiProxy(request: Request): Promise<Response> {
     subpath = `/api${subpath.startsWith("/") ? "" : "/"}${subpath}`;
   }
 
-  const targetUrl = new URL(subpath + url.search, "https://online.smartbet.ug");
-
   // Read request body if present
   let bodyBuffer: ArrayBuffer | null = null;
   let bodyJson: Record<string, unknown> | null = null;
@@ -491,31 +391,15 @@ export async function handleApiProxy(request: Request): Promise<Response> {
     }
   }
 
-  const cookies = parseCookies(request.headers.get("cookie"));
-  const sessionId =
-    cookies["smartbet_session"] || request.headers.get("x-smartbet-session")?.trim() || "";
-  const headerUserId = request.headers.get("x-user-id")?.trim() || "";
-  const currentUser =
-    (sessionId ? userSessions.get(sessionId) || serverUsers.get(sessionId) || null : null) ||
-    (headerUserId
-      ? serverUsers.get(headerUserId) || serverUsers.get(headerUserId.toLowerCase()) || null
-      : null);
-
-  const isHttps = url.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
-  const makeSessionCookie = (value: string, maxAge: number) =>
-    `smartbet_session=${value}; Path=/; HttpOnly; ${
-      isHttps ? "SameSite=None; Secure; " : "SameSite=Lax; "
-    }Max-Age=${maxAge}`;
+  const userId = request.headers.get("x-user-id")?.trim() || "";
 
   // ── Direct Local Route: /api/Online/Favorites (not served upstream) ────────
   if (subpath === "/api/Online/Favorites") {
-    const resolvedUserId = currentUser?.UserId || currentUser?.UserName || headerUserId;
-
-    if (!resolvedUserId) {
+    if (!userId) {
       return jsonResponse({ error: "Authentication required to manage favorites." }, 401);
     }
 
-    const storageKey = `fav:${resolvedUserId}`;
+    const storageKey = `fav:${userId}`;
     if (request.method === "GET") {
       const existing = userFavoritesStore.get(storageKey) ?? {
         matches: [],
@@ -536,7 +420,7 @@ export async function handleApiProxy(request: Request): Promise<Response> {
 
   // ── Direct Local Route: /api/Online/ResponsibleGaming ─────────────────────
   if (subpath === "/api/Online/ResponsibleGaming") {
-    const storageKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
+    const storageKey = resolveAuthenticatedRgKey(userId);
 
     if (request.method === "GET") {
       if (!storageKey) {
@@ -628,7 +512,7 @@ export async function handleApiProxy(request: Request): Promise<Response> {
 
   // ── Direct Local Route: /api/Online/ResponsibleGaming/SelfExclude ─────────
   if (subpath === "/api/Online/ResponsibleGaming/SelfExclude" && request.method === "POST") {
-    const storageKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
+    const storageKey = resolveAuthenticatedRgKey(userId);
     if (!storageKey) {
       return jsonResponse({ error: "Please sign in to activate self-exclusion." }, 401);
     }
@@ -697,7 +581,7 @@ export async function handleApiProxy(request: Request): Promise<Response> {
 
   // ── Direct Local Route: /api/Online/ResponsibleGaming/CancelPending ───────
   if (subpath === "/api/Online/ResponsibleGaming/CancelPending" && request.method === "POST") {
-    const storageKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
+    const storageKey = resolveAuthenticatedRgKey(userId);
     if (!storageKey) {
       return jsonResponse({ error: "Please sign in to update pending limits." }, 401);
     }
@@ -722,11 +606,7 @@ export async function handleApiProxy(request: Request): Promise<Response> {
         : undefined
       )?.trim() || "4829";
 
-    const hasTechnicianRole = Boolean(
-      currentUser && ["admin", "technician", "tech"].includes(currentUser.UserName.toLowerCase()),
-    );
-
-    if (!hasTechnicianRole && (!pin || pin !== configuredPin)) {
+    if (!pin || pin !== configuredPin) {
       return jsonResponse(
         {
           authorized: false,
@@ -738,715 +618,40 @@ export async function handleApiProxy(request: Request): Promise<Response> {
 
     return jsonResponse({
       authorized: true,
-      technicianName: currentUser?.UserName || "Shop Technician",
+      technicianName: "Shop Technician",
       terminalId: terminalId || "Terminal 01",
       verifiedAt: new Date().toISOString(),
     });
   }
 
-  // ── Direct Local Check: booked/session receipts in globalTicketsList ─────
-  if (request.method === "GET" && subpath.startsWith("/api/Receipt/GetById/")) {
-    const id = decodeURIComponent(subpath.replace("/api/Receipt/GetById/", "")).trim();
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const found = getUserTickets(ticketOwnerKey).find(
-      (t) =>
-        t.ReceiptId.toUpperCase() === id.toUpperCase() ||
-        t.BookingCode.toUpperCase() === id.toUpperCase(),
-    );
-    if (found) {
-      return jsonResponse({
-        ReceiptId: found.ReceiptId,
-        BookingCode: found.BookingCode,
-        Status: found.Status,
-        TotalStake: found.Stake,
-        TotalOdds: found.Odds,
-        PotentialPayout: found.Payout,
-        Date: found.Date,
-      });
+  const isPost = request.method === "POST";
+  const isStake = isPost && subpath === "/api/Ticket";
+  const isDeposit = isPost && subpath === "/api/Online/MobileMoneyDepositRequest";
+  const isVoucher = isPost && subpath === "/api/Online/redeem";
+  const limitsKey = isStake || isDeposit || isVoucher ? resolveAuthenticatedRgKey(userId) : null;
+  const limits = limitsKey ? reconcileRgRecord(limitsKey) : null;
+
+  if (limits) {
+    // a voucher's value is only known once it has been redeemed
+    const amount = isVoucher ? 0 : Number(bodyJson?.[isStake ? "totalStake" : "amount"]) || 0;
+    const refusal = isStake ? checkStakeLimits(limits, amount) : checkDepositLimits(limits, amount);
+    if (refusal) return jsonResponse(refusal, 403);
+  }
+
+  const response = await forwardToBackend(request, subpath, url.search, bodyBuffer);
+
+  if (limits && response.ok) {
+    if (isStake) {
+      limits.stakeLedger.push({ amount: Number(bodyJson?.["totalStake"]) || 0, at: Date.now() });
+    } else {
+      const answer = (await response
+        .clone()
+        .json()
+        .catch(() => null)) as Record<string, unknown> | null;
+      const amount = Number(isVoucher ? answer?.["amount"] : bodyJson?.["amount"]) || 0;
+      limits.depositLedger.push({ amount, at: Date.now() });
     }
   }
 
-  if (request.method === "GET" && subpath.startsWith("/api/Bet/Receipt/")) {
-    const id = decodeURIComponent(subpath.replace("/api/Bet/Receipt/", "")).trim();
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const found = getUserTickets(ticketOwnerKey).find(
-      (t) =>
-        t.ReceiptId.toUpperCase() === id.toUpperCase() ||
-        t.BookingCode.toUpperCase() === id.toUpperCase(),
-    );
-    if (found && Array.isArray(found.selections) && found.selections.length > 0) {
-      return jsonResponse({
-        ReceiptId: found.ReceiptId,
-        selections: found.selections,
-      });
-    }
-  }
-
-  // Skip upstream forwarding for authenticated local proxy sessions (except public settings)
-  const shouldSkipUpstream =
-    Boolean(currentUser || headerUserId) && subpath !== "/api/CompanySettings/OnlineSettings";
-
-  // 1. Attempt forward to live SmartBet online backend
-  if (!shouldSkipUpstream) {
-    try {
-      const forwardHeaders = new Headers();
-      request.headers.forEach((value, key) => {
-        const lower = key.toLowerCase();
-        if (!["host", "connection", "content-length"].includes(lower)) {
-          forwardHeaders.set(key, value);
-        }
-      });
-      forwardHeaders.set("Host", "online.smartbet.ug");
-      forwardHeaders.set("Accept", "application/json");
-
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-
-      const upstreamRes = await fetch(targetUrl.toString(), {
-        method: request.method,
-        headers: forwardHeaders,
-        body: bodyBuffer,
-        redirect: "manual",
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeout);
-
-      // If upstream returns actual API response (not Next.js 404 HTML or unauthenticated 401 when local auth exists)
-      const ct = upstreamRes.headers.get("content-type") || "";
-      if (
-        upstreamRes.status !== 404 &&
-        !(upstreamRes.status === 401 && (currentUser || headerUserId)) &&
-        ct.includes("application/json")
-      ) {
-        const upstreamBody = await upstreamRes.arrayBuffer();
-        const responseHeaders = new Headers(upstreamRes.headers);
-        responseHeaders.set("Access-Control-Allow-Origin", "*");
-        return new Response(upstreamBody, {
-          status: upstreamRes.status,
-          headers: responseHeaders,
-        });
-      }
-    } catch {
-      // Upstream unreachable or timed out -> Proceed to resilient fallback
-    }
-  }
-
-  // 2. Resilient API Fallback (strictly conforms to SmartBet Online API spec)
-
-  // ── Route: /api/Account/Login ──────────────────────────────────────────────
-  if (subpath === "/api/Account/Login" && request.method === "POST") {
-    const username = String(bodyJson?.["username"] || "").trim();
-    const normalizedName = username.toLowerCase();
-    const phone = username.startsWith("256") || /^\d+$/.test(username) ? username : "256700000000";
-
-    const existingUser = normalizedName ? serverUsers.get(normalizedName) : undefined;
-    const user: ProxySessionUser = existingUser ?? {
-      AccountId: `SB-${Math.floor(10000 + Math.random() * 90000)}`,
-      UserId: normalizedName ? `usr-${normalizedName}` : `usr-${Date.now().toString(36)}`,
-      UserName: username || "bettor",
-      PhoneNumber: phone,
-      Balance: 75000,
-      BonusBalance: 10000,
-    };
-
-    const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    userSessions.set(newSessionId, user);
-    serverUsers.set(user.UserId, user);
-    if (normalizedName) serverUsers.set(normalizedName, user);
-
-    return jsonResponse(
-      {
-        AccountId: user.AccountId,
-        UserId: user.UserId,
-        UserName: user.UserName,
-        PhoneNumber: user.PhoneNumber,
-        Balance: user.Balance,
-        BonusBalance: user.BonusBalance,
-        SessionId: newSessionId,
-      },
-      200,
-      {
-        "Set-Cookie": makeSessionCookie(newSessionId, 2592000),
-      },
-    );
-  }
-
-  // ── Route: /api/Account/CheckLogin ─────────────────────────────────────────
-  if (subpath === "/api/Account/CheckLogin" && request.method === "GET") {
-    if (currentUser) {
-      return jsonResponse({
-        AccountId: currentUser.AccountId,
-        UserId: currentUser.UserId,
-        UserName: currentUser.UserName,
-        PhoneNumber: currentUser.PhoneNumber,
-        Balance: currentUser.Balance,
-        Roles: ["User"],
-      });
-    }
-    const strict = url.searchParams.get("strict401") === "true";
-    return new Response(null, { status: strict ? 401 : 204 });
-  }
-
-  // ── Route: /api/Account/LogOff ─────────────────────────────────────────────
-  if (subpath === "/api/Account/LogOff" && request.method === "POST") {
-    if (sessionId) {
-      userSessions.delete(sessionId);
-    }
-    return jsonResponse({ success: true }, 200, {
-      "Set-Cookie": makeSessionCookie("", 0),
-    });
-  }
-
-  // ── Route: /api/Account/CheckUsername & CheckPhone ─────────────────────────
-  if (subpath === "/api/Account/CheckUsername" || subpath === "/api/Account/CheckPhone") {
-    const val = (url.searchParams.get("value") || "").trim();
-    const available = val !== "admin" && val !== "smartbet";
-    return jsonResponse({ available });
-  }
-
-  // ── Route: /api/Account/GetOTP ─────────────────────────────────────────────
-  if (subpath === "/api/Account/GetOTP") {
-    return jsonResponse(true);
-  }
-
-  // ── Route: /api/Account/validate-otp ───────────────────────────────────────
-  if (subpath === "/api/Account/validate-otp" && request.method === "POST") {
-    return jsonResponse({ valid: true });
-  }
-
-  // ── Route: /api/Account/Register ───────────────────────────────────────────
-  if (subpath === "/api/Account/Register" && request.method === "POST") {
-    const username = String(bodyJson?.["userName"] || "").trim();
-    const phone = String(bodyJson?.["phoneNumber"] || "").trim();
-    const email = String(bodyJson?.["email"] || "").trim();
-    const nin = String(bodyJson?.["NIN"] || "").trim();
-
-    const newUser: ProxySessionUser = {
-      AccountId: `SB-${Math.floor(10000 + Math.random() * 90000)}`,
-      UserId: username ? `usr-${username.toLowerCase()}` : `usr-${Date.now().toString(36)}`,
-      UserName: username,
-      PhoneNumber: phone,
-      Email: email,
-      NIN: nin,
-      Balance: 20000, // Welcome bonus
-      BonusBalance: 10000,
-    };
-
-    const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    userSessions.set(newSessionId, newUser);
-    serverUsers.set(newUser.UserId, newUser);
-    if (username) serverUsers.set(username.toLowerCase(), newUser);
-
-    return jsonResponse(
-      {
-        success: true,
-        AccountId: newUser.AccountId,
-        UserId: newUser.UserId,
-        UserName: newUser.UserName,
-        PhoneNumber: newUser.PhoneNumber,
-        Balance: newUser.Balance,
-        SessionId: newSessionId,
-        expiresInSeconds: 300,
-      },
-      200,
-      {
-        "Set-Cookie": makeSessionCookie(newSessionId, 2592000),
-      },
-    );
-  }
-
-  // ── Route: /api/Online/UserInfo ────────────────────────────────────────────
-  if (subpath === "/api/Online/UserInfo") {
-    if (!currentUser) {
-      return jsonResponse({ error: "Unauthorized" }, 401);
-    }
-    return jsonResponse({
-      AccountId: currentUser.AccountId,
-      UserId: currentUser.UserId,
-      UserName: currentUser.UserName,
-      PhoneNumber: currentUser.PhoneNumber,
-      Balance: currentUser.Balance,
-    });
-  }
-
-  // ── Route: /api/Online/MobileMoneyDepositRequest ───────────────────────────
-  if (subpath === "/api/Online/MobileMoneyDepositRequest" && request.method === "POST") {
-    const amount = Number(bodyJson?.["amount"]) || 10000;
-    const phone = String(bodyJson?.["phoneNumber"] || "256700000000");
-
-    const rgOwnerKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
-    const rgRec = rgOwnerKey ? reconcileRgRecord(rgOwnerKey) : null;
-    if (rgRec?.selfExclusion?.active) {
-      return jsonResponse(
-        { error: formatActiveExclusionMessage(rgRec.selfExclusion), code: "SELF_EXCLUDED" },
-        403,
-      );
-    }
-
-    if (rgRec) {
-      const usage = computeRgUsage(rgRec);
-      if (
-        rgRec.limits.dailyDepositLimit !== null &&
-        usage.dailyDeposited + amount > rgRec.limits.dailyDepositLimit
-      ) {
-        const remaining = Math.max(0, rgRec.limits.dailyDepositLimit - usage.dailyDeposited);
-        return jsonResponse(
-          {
-            error: `Daily deposit limit exceeded. Remaining daily allowance: UGX ${remaining.toLocaleString()}.`,
-            code: "DEPOSIT_LIMIT_EXCEEDED",
-          },
-          403,
-        );
-      }
-      if (
-        rgRec.limits.weeklyDepositLimit !== null &&
-        usage.weeklyDeposited + amount > rgRec.limits.weeklyDepositLimit
-      ) {
-        const remaining = Math.max(0, rgRec.limits.weeklyDepositLimit - usage.weeklyDeposited);
-        return jsonResponse(
-          {
-            error: `Weekly deposit limit exceeded. Remaining weekly allowance: UGX ${remaining.toLocaleString()}.`,
-            code: "DEPOSIT_LIMIT_EXCEEDED",
-          },
-          403,
-        );
-      }
-      if (
-        rgRec.limits.monthlyDepositLimit !== null &&
-        usage.monthlyDeposited + amount > rgRec.limits.monthlyDepositLimit
-      ) {
-        const remaining = Math.max(0, rgRec.limits.monthlyDepositLimit - usage.monthlyDeposited);
-        return jsonResponse(
-          {
-            error: `Monthly deposit limit exceeded. Remaining monthly allowance: UGX ${remaining.toLocaleString()}.`,
-            code: "DEPOSIT_LIMIT_EXCEEDED",
-          },
-          403,
-        );
-      }
-
-      rgRec.depositLedger.push({ amount, at: Date.now() });
-    }
-    const code = `MM-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-
-    depositTransactions.set(code, {
-      code,
-      amount,
-      phone,
-      status: "PENDING",
-      createdAt: new Date().toISOString(),
-    });
-
-    return jsonResponse({
-      code,
-      transactionCode: code,
-      amount,
-      status: "PENDING",
-      message: "Prompt sent to phone. Enter Mobile Money PIN to approve.",
-    });
-  }
-
-  // ── Route: /api/Online/DepositStatus/:code ─────────────────────────────────
-  if (subpath.startsWith("/api/Online/DepositStatus/")) {
-    const code = subpath.replace("/api/Online/DepositStatus/", "").trim();
-    const tx = depositTransactions.get(code);
-
-    let currentStatus = "SUCCESSFUL";
-    if (tx) {
-      const elapsedMs = Date.now() - new Date(tx.createdAt).getTime();
-      // Keep PENDING for first 3.5 seconds to simulate telecom network prompt transit
-      if (elapsedMs < 3500) {
-        currentStatus = "PENDING";
-      } else {
-        tx.status = "SUCCESSFUL";
-        if (currentUser) {
-          currentUser.Balance += tx.amount;
-        }
-      }
-    }
-
-    const amount = tx ? tx.amount : 10000;
-    const activeBalance = currentUser ? currentUser.Balance : 145000;
-
-    return jsonResponse({
-      code,
-      status: currentStatus,
-      amount,
-      balance: activeBalance,
-      updateTime: new Date().toISOString(),
-    });
-  }
-
-  // ── Route: /api/Online/WithdrawRequest ─────────────────────────────────────
-  if (subpath === "/api/Online/WithdrawRequest" && request.method === "POST") {
-    const amount = Number(bodyJson?.["amount"]) || 5000;
-    const requestId = String(bodyJson?.["requestId"] || `wdr-${Date.now()}`);
-
-    // Require SMS OTP verification challenge
-    const challengeId = `CH-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    return jsonResponse({
-      status: "OTP",
-      challengeId,
-      amount,
-      requestId,
-      message: "Security check: 6-digit confirmation code dispatched via SMS.",
-    });
-  }
-
-  // ── Route: /api/Online/ConfirmWithdrawAlt ──────────────────────────────────
-  if (subpath === "/api/Online/ConfirmWithdrawAlt" && request.method === "POST") {
-    const otpCode = String(bodyJson?.["otpCode"] || "").trim();
-
-    if (currentUser) {
-      currentUser.Balance = Math.max(0, currentUser.Balance - 5000);
-    }
-
-    return jsonResponse({
-      status: "SUCCESSFUL",
-      message: "Withdrawal verified. Payout dispatched to your Mobile Money account.",
-      transactionId: `TX-WDR-${Date.now().toString(36).toUpperCase()}`,
-      otpCode,
-    });
-  }
-
-  // ── Route: /api/Online/WithdrawAtBranch ────────────────────────────────────
-  if (subpath === "/api/Online/WithdrawAtBranch" && request.method === "POST") {
-    const amount = Number(bodyJson?.["amount"]) || 10000;
-    const code = `BR-${Math.floor(100000 + Math.random() * 900000)}`;
-
-    if (currentUser) {
-      currentUser.Balance = Math.max(0, currentUser.Balance - amount);
-    }
-
-    return jsonResponse({
-      code,
-      amount,
-      status: "APPROVED",
-      expiresIn: "48 hours",
-      message: "Branch pickup voucher generated. Present code and ID to cashier.",
-    });
-  }
-
-  // ── Route: /api/Ticket/Booking ─────────────────────────────────────────────
-  if (subpath === "/api/Ticket/Booking" && request.method === "POST") {
-    const bookingCode = `SB${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const totalStake = Number(bodyJson?.["totalStake"]) || 2000;
-    const totalOdds = Number(bodyJson?.["totalOdds"]) || 1.0;
-    const totalBonus = Number(bodyJson?.["totalBonus"]) || 0;
-    const betData = Array.isArray(bodyJson?.["betData"]) ? bodyJson["betData"] : [];
-    const calculatedPayout = Math.round(totalStake * totalOdds) + totalBonus;
-
-    const bookedTicket: ServerTicket = {
-      ReceiptId: bookingCode,
-      BookingCode: bookingCode,
-      Stake: totalStake,
-      Odds: Number(totalOdds.toFixed(2)),
-      Payout: calculatedPayout,
-      Status: "Booked",
-      Date: new Date().toISOString(),
-      selections: betData.map((leg: Record<string, unknown>, idx: number) => ({
-        id: `book-${bookingCode}-${idx}`,
-        matchId: String(leg.matchId || 123456),
-        match: String(leg.match || leg.matchName || `Match #${leg.matchId || 123456}`),
-        market: String(leg.market || leg.betCategory || "1X2"),
-        pick: String(leg.betOption || leg.pick || "1"),
-        odds: Number(leg.odd || leg.odds || 1.8),
-      })),
-    };
-
-    if (!globalTicketsList.some((t) => t.BookingCode === bookingCode)) {
-      globalTicketsList.unshift(bookedTicket);
-    }
-
-    return jsonResponse({
-      BookingCode: bookingCode,
-      bookingCode,
-      code: bookingCode,
-      success: true,
-    });
-  }
-
-  // ── Route: /api/Ticket (Place Bet) ─────────────────────────────────────────
-  if (subpath === "/api/Ticket" && request.method === "POST") {
-    if (!currentUser && !headerUserId) {
-      return jsonResponse({ error: "Please sign in to place a bet." }, 401);
-    }
-
-    const totalStake = Number(bodyJson?.["totalStake"]) || 1000;
-    const totalOdds = Number(bodyJson?.["totalOdds"]) || 2.0;
-    const totalBonus = Number(bodyJson?.["totalBonus"]) || 0;
-    const betData = Array.isArray(bodyJson?.["betData"]) ? bodyJson["betData"] : [];
-
-    const rgOwnerKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
-    const rgRec = rgOwnerKey ? reconcileRgRecord(rgOwnerKey) : null;
-    if (rgRec?.selfExclusion?.active) {
-      return jsonResponse(
-        { error: formatActiveExclusionMessage(rgRec.selfExclusion), code: "SELF_EXCLUDED" },
-        403,
-      );
-    }
-    if (rgRec && rgRec.limits.maxSingleStake !== null && totalStake > rgRec.limits.maxSingleStake) {
-      return jsonResponse(
-        {
-          error: `Stake exceeds your personal single-bet limit of UGX ${rgRec.limits.maxSingleStake.toLocaleString()}.`,
-          code: "STAKE_LIMIT_EXCEEDED",
-        },
-        403,
-      );
-    }
-    if (rgRec) {
-      const rgUsage = computeRgUsage(rgRec);
-      if (
-        rgRec.limits.dailyLossLimit !== null &&
-        rgUsage.dailyStaked + totalStake > rgRec.limits.dailyLossLimit
-      ) {
-        const remaining = Math.max(0, rgRec.limits.dailyLossLimit - rgUsage.dailyStaked);
-        return jsonResponse(
-          {
-            error: `Daily stake/loss limit reached. Remaining daily wagering budget: UGX ${remaining.toLocaleString()}.`,
-            code: "DAILY_LOSS_LIMIT_EXCEEDED",
-          },
-          403,
-        );
-      }
-    }
-
-    let activeUser = currentUser;
-    if (!activeUser && headerUserId) {
-      activeUser = {
-        AccountId: `SB-${headerUserId.slice(-5).toUpperCase()}`,
-        UserId: headerUserId,
-        UserName: headerUserId,
-        PhoneNumber: "256700000000",
-        Balance: 75000,
-        BonusBalance: 10000,
-      };
-      serverUsers.set(headerUserId, activeUser);
-    }
-
-    if (activeUser && activeUser.Balance >= totalStake) {
-      activeUser.Balance -= totalStake;
-    }
-
-    rgRec?.stakeLedger.push({ amount: totalStake, at: Date.now() });
-
-    const receiptId = String(Math.floor(1000000 + Math.random() * 9000000));
-    const bookingCode = `SB${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const calculatedPayout = Math.round(totalStake * totalOdds) + totalBonus;
-
-    const newTicket: ServerTicket = {
-      ReceiptId: receiptId,
-      BookingCode: bookingCode,
-      Stake: totalStake,
-      Odds: Number(totalOdds.toFixed(2)),
-      Payout: calculatedPayout,
-      Status: "Open",
-      Date: new Date().toISOString(),
-      selections: betData.map((leg: Record<string, unknown>, idx: number) => ({
-        id: `leg-${receiptId}-${idx}`,
-        matchId: String(leg.matchId || 123456),
-        match: String(leg.match || leg.matchName || `Match #${leg.matchId || 123456}`),
-        market: String(leg.market || leg.betCategory || "1X2"),
-        pick: String(leg.betOption || leg.pick || "1"),
-        odds: Number(leg.odd || leg.odds || 1.8),
-      })),
-    };
-
-    const ticketOwnerKey = activeUser?.UserId || headerUserId || sessionId;
-    let sessionTickets = serverTicketsStore.get(ticketOwnerKey);
-    if (!sessionTickets) {
-      sessionTickets = [];
-      serverTicketsStore.set(ticketOwnerKey, sessionTickets);
-    }
-    if (!sessionTickets.some((t) => t.ReceiptId === newTicket.ReceiptId)) {
-      sessionTickets.unshift(newTicket);
-    }
-    if (!globalTicketsList.some((t) => t.ReceiptId === newTicket.ReceiptId)) {
-      globalTicketsList.unshift(newTicket);
-    }
-
-    return jsonResponse({
-      receiptId,
-      ReceiptId: receiptId,
-      bookingCode,
-      BookingCode: bookingCode,
-      success: true,
-      balance: activeUser ? activeUser.Balance : 85000,
-    });
-  }
-
-  // ── Route: /api/Online/redeem ─────────────────────────────────────────────
-  if (subpath === "/api/Online/redeem" && request.method === "POST") {
-    const code = String(bodyJson?.["code"] || "")
-      .trim()
-      .toUpperCase();
-    if (!code) {
-      return jsonResponse({ error: "Please enter a valid voucher code." }, 400);
-    }
-
-    const rgOwnerKey = resolveAuthenticatedRgKey(currentUser, headerUserId);
-    const rgRec = rgOwnerKey ? reconcileRgRecord(rgOwnerKey) : null;
-    if (rgRec?.selfExclusion?.active) {
-      return jsonResponse(
-        { error: formatActiveExclusionMessage(rgRec.selfExclusion), code: "SELF_EXCLUDED" },
-        403,
-      );
-    }
-
-    const redeemAmount = code.includes("50") ? 50000 : code.includes("10") ? 10000 : 25000;
-    if (rgRec) {
-      const usage = computeRgUsage(rgRec);
-      if (
-        rgRec.limits.dailyDepositLimit !== null &&
-        usage.dailyDeposited + redeemAmount > rgRec.limits.dailyDepositLimit
-      ) {
-        const remaining = Math.max(0, rgRec.limits.dailyDepositLimit - usage.dailyDeposited);
-        return jsonResponse(
-          {
-            error: `Daily deposit limit exceeded. Remaining daily allowance: UGX ${remaining.toLocaleString()}.`,
-            code: "DEPOSIT_LIMIT_EXCEEDED",
-          },
-          403,
-        );
-      }
-
-      rgRec.depositLedger.push({ amount: redeemAmount, at: Date.now() });
-    }
-    if (currentUser) {
-      currentUser.Balance += redeemAmount;
-    }
-
-    return jsonResponse({
-      balance: currentUser ? currentUser.Balance : 100000,
-      amount: redeemAmount,
-      code,
-      message: `Voucher ${code} successfully redeemed. ${redeemAmount.toLocaleString()} UGX added to balance.`,
-    });
-  }
-
-  // ── Route: /api/Online/OpenBetsCount ───────────────────────────────────────
-  if (subpath === "/api/Online/OpenBetsCount" && request.method === "GET") {
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const userTickets = getUserTickets(ticketOwnerKey);
-    const count = userTickets.filter((t) => t.Status.toLowerCase() === "open").length;
-    return jsonResponse({ count });
-  }
-
-  // ── Route: /api/Online/MyBets ──────────────────────────────────────────────
-  if (subpath === "/api/Online/MyBets" && request.method === "GET") {
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const userTickets = getUserTickets(ticketOwnerKey);
-    return jsonResponse(userTickets);
-  }
-
-  // ── Route: /api/Account/Bonuses ───────────────────────────────────────────
-  if (subpath === "/api/Account/Bonuses" && request.method === "GET") {
-    return jsonResponse({
-      BonusBalance: currentUser?.BonusBalance || 15000,
-      ActiveBonuses: [
-        {
-          Id: "BNS-WLCM",
-          Name: "100% Sports Welcome Bonus",
-          Amount: 10000,
-          Status: "Active",
-          ExpiresAt: "2026-12-31T23:59:59Z",
-        },
-        {
-          Id: "BNS-ACC",
-          Name: "Weekly Multi-Bet Accumulator Boost",
-          Amount: 5000,
-          Status: "Active",
-          ExpiresAt: "2026-11-30T23:59:59Z",
-        },
-      ],
-    });
-  }
-
-  // ── Route: /api/Statement/User ────────────────────────────────────────────
-  if (subpath === "/api/Statement/User" && request.method === "GET") {
-    const activeBalance = currentUser ? currentUser.Balance : 125000;
-    return jsonResponse([
-      {
-        TransactionId: "ST-88129",
-        Date: new Date(Date.now() - 3600000).toISOString(),
-        Type: "Deposit",
-        Amount: 25000,
-        Balance: activeBalance,
-        Description: "MTN Mobile Money Deposit",
-      },
-      {
-        TransactionId: "ST-88114",
-        Date: new Date(Date.now() - 86400000).toISOString(),
-        Type: "Bet Stake",
-        Amount: -5000,
-        Balance: activeBalance - 25000,
-        Description: "Multi-Bet Ticket #SB9182",
-      },
-      {
-        TransactionId: "ST-88092",
-        Date: new Date(Date.now() - 172800000).toISOString(),
-        Type: "Payout",
-        Amount: 34500,
-        Balance: activeBalance - 20000,
-        Description: "Winnings credited: Ticket #SB8741",
-      },
-    ]);
-  }
-
-  // ── Route: /api/Receipt/GetById/:id ───────────────────────────────────────
-  if (subpath.startsWith("/api/Receipt/GetById/")) {
-    const id = decodeURIComponent(subpath.replace("/api/Receipt/GetById/", "")).trim();
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const userTickets = getUserTickets(ticketOwnerKey);
-    const found = userTickets.find(
-      (t) =>
-        t.ReceiptId.toUpperCase() === id.toUpperCase() ||
-        t.BookingCode.toUpperCase() === id.toUpperCase(),
-    );
-    if (found) {
-      return jsonResponse({
-        ReceiptId: found.ReceiptId,
-        BookingCode: found.BookingCode,
-        Status: found.Status,
-        TotalStake: found.Stake,
-        TotalOdds: found.Odds,
-        PotentialPayout: found.Payout,
-        Date: found.Date,
-      });
-    }
-    return jsonResponse({ error: "Ticket not found" }, 404);
-  }
-
-  // ── Route: /api/Bet/Receipt/:id ───────────────────────────────────────────
-  if (subpath.startsWith("/api/Bet/Receipt/")) {
-    const id = decodeURIComponent(subpath.replace("/api/Bet/Receipt/", "")).trim();
-    const ticketOwnerKey = currentUser?.UserId || headerUserId || sessionId;
-    const userTickets = getUserTickets(ticketOwnerKey);
-    const found = userTickets.find(
-      (t) =>
-        t.ReceiptId.toUpperCase() === id.toUpperCase() ||
-        t.BookingCode.toUpperCase() === id.toUpperCase(),
-    );
-    if (found && Array.isArray(found.selections) && found.selections.length > 0) {
-      return jsonResponse({
-        ReceiptId: found.ReceiptId,
-        selections: found.selections,
-      });
-    }
-    return jsonResponse({ error: "Ticket not found" }, 404);
-  }
-
-  // ── Route: /api/CompanySettings/OnlineSettings ────────────────────────────
-  if (subpath === "/api/CompanySettings/OnlineSettings") {
-    return jsonResponse({
-      MinStake: 500,
-      MaxStake: 50000000,
-      MaxPayOut: 500000000,
-    });
-  }
-
-  // Default fallback for any other unhandled /api/* endpoint
-  return jsonResponse({ success: true, message: "Acknowledged" });
+  return response;
 }

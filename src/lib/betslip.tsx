@@ -23,7 +23,6 @@ import { formatUgx, type Match } from "./betting-data";
 import { useWalletContext } from "./wallet-context";
 import { useAuth } from "@/hooks/use-auth";
 import { useResponsibleGaming } from "./responsible-gaming-context";
-import { saveBookingCode, retrieveBookingCode } from "./supabase-sportsbook";
 
 /** One leg on the slip. `id` must be unique per match+market+outcome. */
 export type Selection = {
@@ -175,11 +174,6 @@ const BetSlipContext = createContext<BetSlipContextValue | null>(null);
 
 const STORAGE_KEY_SLIP = "smartbet_draft_slip";
 const LEGACY_BETS_STORAGE_KEY = "smartbet_placed_bets";
-
-const isSupabaseConfigured =
-  typeof import.meta !== "undefined" &&
-  Boolean(import.meta.env?.VITE_SUPABASE_URL) &&
-  Boolean(import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 /** Provider mounted once in src/routes/__root.tsx around the whole app. */
 export function BetSlipProvider({ children }: { children: ReactNode }) {
@@ -347,24 +341,11 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
         throw new Error("Booking code was not returned by server.");
       }
 
-      if (isSupabaseConfigured) {
-        try {
-          await saveBookingCode({
-            code,
-            selections,
-            stake,
-            totalOdds,
-          });
-        } catch {
-          // Optional persistence
-        }
-      }
-
       return code;
     } finally {
       setLoading(false);
     }
-  }, [selections, buildTicketPayload, totalOdds, stake]);
+  }, [selections, buildTicketPayload]);
 
   const placeBetAsync = useCallback(async (): Promise<PlacedBet> => {
     if (!isAuthenticated) {
@@ -466,7 +447,7 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
 
       setLoading(true);
       try {
-        // 1. Try SmartBet Online ticket selections API
+        // SmartBet Online ticket selections API
         try {
           const remoteRes = await smartBetApi.getTicketSelections(clean);
           const remoteList = Array.isArray(remoteRes)
@@ -494,19 +475,7 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
             return { count: loaded.length, totalOdds: Number(computedOdds.toFixed(2)) };
           }
         } catch {
-          // Fall through to Supabase booking lookup if configured
-        }
-
-        if (isSupabaseConfigured) {
-          const found = await retrieveBookingCode(clean);
-          if (found && Array.isArray(found.selections) && found.selections.length > 0) {
-            setSelections(found.selections);
-            if (typeof found.stake === "number" && found.stake >= 500) {
-              setStake(found.stake);
-            }
-            setOpen(true);
-            return { count: found.selections.length, totalOdds: found.totalOdds };
-          }
+          // Reported below as not found
         }
 
         throw new Error(`Booking code ${clean} was not found`);

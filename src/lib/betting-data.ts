@@ -128,7 +128,7 @@ export const halfTime1X2 = (h: number, d: number, a: number): Market => ({
 });
 
 /* ── Real fixtures from SmartBet API ──────────────────────────────────────────
- * Authentic real games with actual SmartBet Match IDs and live market odds.
+ * Authentic real matches with actual SmartBet Match IDs and live market odds.
  * ──────────────────────────────────────────────────────────────────────── */
 export const matches: Match[] = [
   {
@@ -760,7 +760,7 @@ export function isLiveMarketExpired(match: Match, market: Market): boolean {
 /**
  * Filters out live markets that have exceeded their lifespan (e.g. Over 2.5 when 3+ goals
  * have been scored, 1st Half markets after halftime, BTTS once both teams scored, etc.).
- * Prematch fixtures are returned unchanged.
+ * Normal fixtures are returned unchanged.
  */
 export function filterLiveMarkets(match: Match, markets: Market[] = match.markets): Market[] {
   if (!match.live) return markets;

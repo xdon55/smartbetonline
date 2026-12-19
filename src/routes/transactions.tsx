@@ -3,11 +3,10 @@
  *
  * Displays:
  * - Official Account Statement (GET /api/Statement/User?userid=...)
- * - Internal Wallet Ledger Activity (Supabase PostgreSQL ledger)
  * - Bonus Wallets & Transactions (GET /api/Account/Bonuses)
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowDownToLine, ArrowUpFromLine, Receipt, RotateCw, FileText, Gift } from "lucide-react";
+import { RotateCw, FileText, Gift } from "lucide-react";
 import { useState, useMemo } from "react";
 import { formatUgx } from "@/lib/betting-data";
 import { useWallet } from "@/hooks/use-wallet";
@@ -28,16 +27,6 @@ export const Route = createFileRoute("/transactions")({
   component: TransactionsPage,
 });
 
-const icons = {
-  internal_deposit: ArrowDownToLine,
-  deposit: ArrowDownToLine,
-  payout: ArrowDownToLine,
-  internal_withdrawal: ArrowUpFromLine,
-  withdraw: ArrowUpFromLine,
-  withdrawal: ArrowUpFromLine,
-  stake: Receipt,
-} as const;
-
 type CategoryFilter = "all" | "deposit" | "withdrawal" | "bet";
 
 function formatWhen(iso: string) {
@@ -51,27 +40,9 @@ function formatWhen(iso: string) {
   });
 }
 
-function labelFor(tx: { type: string; reference: string | null }) {
-  switch (tx.type) {
-    case "internal_deposit":
-    case "deposit":
-      return `Deposit${tx.reference ? ` · ${tx.reference}` : ""}`;
-    case "internal_withdrawal":
-    case "withdrawal":
-    case "withdraw":
-      return `Withdrawal${tx.reference ? ` · ${tx.reference}` : ""}`;
-    case "stake":
-      return `Bet stake${tx.reference ? ` · ${tx.reference}` : ""}`;
-    case "payout":
-      return `Payout${tx.reference ? ` · ${tx.reference}` : ""}`;
-    default:
-      return tx.reference ?? tx.type;
-  }
-}
-
 function TransactionsPage() {
-  const { transactions, statement, bonuses, balance, bonusBalance, loading, refresh } = useWallet();
-  const [activeTab, setActiveTab] = useState<"statement" | "wallet" | "bonuses">("statement");
+  const { statement, bonuses, balance, bonusBalance, loading, refresh } = useWallet();
+  const [activeTab, setActiveTab] = useState<"statement" | "bonuses">("statement");
   const [typeFilter, setTypeFilter] = useState<CategoryFilter>("all");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -93,16 +64,6 @@ function TransactionsPage() {
       return t.includes("bet") || t.includes("stake") || t.includes("payout");
     });
   }, [statement, typeFilter]);
-
-  const filteredTransactions = useMemo(() => {
-    if (typeFilter === "all") return transactions;
-    return transactions.filter((tx) => {
-      const t = tx.type.toLowerCase();
-      if (typeFilter === "deposit") return t.includes("deposit");
-      if (typeFilter === "withdrawal") return t.includes("withdraw");
-      return t.includes("stake") || t.includes("payout");
-    });
-  }, [transactions, typeFilter]);
 
   const isBusy = loading || refreshing;
 
@@ -149,7 +110,7 @@ function TransactionsPage() {
       </div>
 
       {/* Primary Section Tabs */}
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1">
+      <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-secondary p-1">
         <button
           type="button"
           onClick={() => setActiveTab("statement")}
@@ -161,17 +122,6 @@ function TransactionsPage() {
         >
           <FileText className="h-3.5 w-3.5" />
           Statement
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("wallet")}
-          className={`rounded-md py-2 text-xs font-bold uppercase tracking-wide transition-colors ${
-            activeTab === "wallet"
-              ? "bg-odds-active text-odds-active-foreground"
-              : "text-secondary-foreground"
-          }`}
-        >
-          Ledger
         </button>
         <button
           type="button"
@@ -256,39 +206,6 @@ function TransactionsPage() {
               })}
             </div>
           </div>
-        )
-      ) : activeTab === "wallet" ? (
-        isBusy && transactions.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">Loading ledger…</p>
-        ) : filteredTransactions.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">No ledger entries yet.</p>
-        ) : (
-          <ul className="overflow-hidden rounded-lg border border-border">
-            {filteredTransactions.map((tx) => {
-              const Icon = icons[tx.type as keyof typeof icons] ?? Receipt;
-              const isCredit = tx.direction === "credit";
-              return (
-                <li
-                  key={tx.id}
-                  className="flex items-center gap-3 border-b border-border bg-card px-3 py-3 last:border-b-0"
-                >
-                  <Icon className="h-4 w-4 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{labelFor(tx)}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {formatWhen(tx.created_at)} · <span className="uppercase">{tx.status}</span>
-                    </p>
-                  </div>
-                  <span
-                    className={`text-sm font-bold tabular-nums ${isCredit ? "text-accent" : "text-foreground"}`}
-                  >
-                    {isCredit ? "+" : "-"}
-                    {formatUgx(tx.amount)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
         )
       ) : (
         <div className="space-y-4">

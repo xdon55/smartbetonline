@@ -1,7 +1,7 @@
 /**
  * routes/sports.tsx — SPORTS book page.
- * Upcoming / Popular / Live tabs over live and prematch fixtures from
- * SmartBet feeds (https://api-games.smbet.net and wss://socket.smbet.net).
+ * Upcoming / Popular / Live tabs over live and normal fixtures from
+ * SmartBet feeds (https://api-games.smbet.net and https://live.smbet.net).
  * Desktop uses a 60/40 grid: scrollable match list left, stationary bet slip right.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -18,8 +18,8 @@ import {
   savePersistedLeagues,
   type SportsFilterState,
 } from "@/components/sports-filters";
-import { usePrematchGames } from "@/hooks/use-prematch-games";
-import { useLiveGames } from "@/hooks/use-live-games";
+import { useNormalMatches } from "@/hooks/use-normal-matches";
+import { useLiveMatches } from "@/hooks/use-live-matches";
 import { useFavorites } from "@/lib/favorites";
 import { getSportsbookMainClass, useKiosk } from "@/lib/kiosk-context";
 
@@ -116,23 +116,23 @@ function Index() {
   const { isLeagueFavorited, toggleFavoriteLeague } = useFavorites();
 
   const {
-    matches: prematchMatches,
-    loading: loadingPrematch,
-    refresh: refreshPrematch,
-  } = usePrematchGames();
-  const { matches: liveMatches, loading: loadingLive, refresh: refreshLive } = useLiveGames();
+    matches: normalMatches,
+    loading: loadingNormal,
+    refresh: refreshNormal,
+  } = useNormalMatches();
+  const { matches: liveMatches, loading: loadingLive, refresh: refreshLive } = useLiveMatches();
 
-  const allPrematch = prematchMatches.length ? prematchMatches : fallbackMatches;
+  const allNormal = normalMatches.length ? normalMatches : fallbackMatches;
 
   const base =
     tab === "live"
       ? liveMatches
       : tab === "popular"
-        ? allPrematch.filter((m) => m.popular)
-        : allPrematch.filter((m) => !m.live);
+        ? allNormal.filter((m) => m.popular)
+        : allNormal.filter((m) => !m.live);
 
   const list = filterMatches(base, filters);
-  const loading = tab === "live" ? loadingLive : loadingPrematch;
+  const loading = tab === "live" ? loadingLive : loadingNormal;
   // Group matches by league/competition
   type LeagueGroup = {
     key: string;
@@ -160,7 +160,7 @@ function Index() {
     group.matches.push(m);
   }
 
-  // Manage expanded state for sections: initially show top 5 games per league
+  // Manage expanded state for sections: initially show top 5 matches per league
   const [expandedLeagues, setExpandedLeagues] = useState<Record<string, boolean>>({});
 
   const toggleLeagueExpand = (key: string) => {
@@ -223,8 +223,8 @@ function Index() {
                     {t.id === "live"
                       ? liveMatches.length
                       : t.id === "popular"
-                        ? allPrematch.filter((m) => m.popular).length
-                        : allPrematch.filter((m) => !m.live).length}
+                        ? allNormal.filter((m) => m.popular).length
+                        : allNormal.filter((m) => !m.live).length}
                     )
                   </span>
                 </button>
@@ -233,7 +233,7 @@ function Index() {
 
             <button
               type="button"
-              onClick={tab === "live" ? refreshLive : refreshPrematch}
+              onClick={tab === "live" ? refreshLive : refreshNormal}
               disabled={loading}
               title="Refresh odds"
               aria-label="Refresh odds"
@@ -261,8 +261,8 @@ function Index() {
               <div className="divide-y divide-border">
                 {leagueGroups.map((group) => {
                   const isExpanded = Boolean(expandedLeagues[group.key]);
-                  const totalGames = group.matches.length;
-                  const hasExtra = totalGames > 4;
+                  const totalMatches = group.matches.length;
+                  const hasExtra = totalMatches > 4;
                   const initialMatches = group.matches.slice(0, 4);
                   const extraMatches = group.matches.slice(4);
 
@@ -277,7 +277,7 @@ function Index() {
                         </div>
                         <div className="ml-2 flex items-center gap-2 shrink-0">
                           <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                            ({totalGames})
+                            ({totalMatches})
                           </span>
                           <button
                             type="button"
@@ -337,7 +337,7 @@ function Index() {
                             className="inline-flex items-center gap-1.5 text-xs font-bold text-accent transition-colors hover:text-accent/80 hover:underline"
                           >
                             <span>{isExpanded ? "Show less" : "See all"}</span>
-                            <span className="font-mono">({totalGames})</span>
+                            <span className="font-mono">({totalMatches})</span>
                           </button>
                         </div>
                       )}

@@ -1,7 +1,7 @@
 /**
- * hooks/use-prematch-games.ts
+ * hooks/use-normal-matches.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * React hook that loads real prematch fixtures from the SmartBet gamesBaseUrl feed
+ * React hook that loads normal fixtures from the SmartBet gamesBaseUrl feed
  * (https://api-games.smbet.net/) and falls back to local fixtures if offline.
  *
  * Implements a shared module cache to prevent redundant re-fetching across routes.
@@ -9,7 +9,7 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { smartBetApi, type CountryWithLeagues } from "@/lib/api-smartbet";
-import { adaptPrematchGame } from "@/lib/matches-adapter";
+import { adaptNormalMatch } from "@/lib/matches-adapter";
 import { matches as fallbackMatches, type Match } from "@/lib/betting-data";
 
 let cachedMatches: Match[] | null = null;
@@ -24,13 +24,13 @@ export function getCachedMatchById(id: string): Match | undefined {
   return fallbackMatches.find((m) => m.id === id);
 }
 
-export function usePrematchGames() {
+export function useNormalMatches() {
   const [matches, setMatches] = useState<Match[]>(() => cachedMatches || fallbackMatches);
   const [countries, setCountries] = useState<CountryWithLeagues[]>(() => cachedCountries || []);
   const [loading, setLoading] = useState<boolean>(() => !cachedMatches);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchGames = useCallback(async (force = false) => {
+  const fetchMatches = useCallback(async (force = false) => {
     if (!force && cachedMatches && cachedMatches.length > 0) {
       setMatches(cachedMatches);
       setLoading(false);
@@ -42,9 +42,9 @@ export function usePrematchGames() {
     try {
       if (!inFlightFetch || force) {
         inFlightFetch = (async () => {
-          const feed = await smartBetApi.getPrematchFeed();
+          const feed = await smartBetApi.getNormalMatches();
           if (Array.isArray(feed) && feed.length > 0) {
-            const adapted = feed.map(adaptPrematchGame);
+            const adapted = feed.map(adaptNormalMatch);
             cachedMatches = adapted;
             return adapted;
           }
@@ -68,7 +68,7 @@ export function usePrematchGames() {
         setCountries(countriesData.value);
       }
     } catch (err) {
-      console.warn("[usePrematchGames] Error fetching games feed, using cache or fallback:", err);
+      console.warn("[useNormalMatches] Error fetching matches feed, using cache or fallback:", err);
       setError(err instanceof Error ? err.message : "Failed to load feed");
       setMatches(cachedMatches || fallbackMatches);
     } finally {
@@ -78,17 +78,17 @@ export function usePrematchGames() {
   }, []);
 
   useEffect(() => {
-    fetchGames();
-    // Auto-refresh prematch odds and games every 60 seconds in the background
-    const interval = setInterval(() => fetchGames(true), 60 * 1000);
+    fetchMatches();
+    // Auto-refresh normal matches and odds every 60 seconds in the background
+    const interval = setInterval(() => fetchMatches(true), 60 * 1000);
     return () => clearInterval(interval);
-  }, [fetchGames]);
+  }, [fetchMatches]);
 
   return {
     matches,
     countries,
     loading,
     error,
-    refresh: () => fetchGames(true),
+    refresh: () => fetchMatches(true),
   };
 }
